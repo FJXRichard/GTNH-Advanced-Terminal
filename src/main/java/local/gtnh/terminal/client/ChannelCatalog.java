@@ -17,6 +17,7 @@ import gregtech.api.enums.GTValues;
 import gregtech.api.util.GlassTier;
 import gregtech.common.misc.GTStructureChannels;
 import local.gtnh.terminal.Settings;
+import local.gtnh.terminal.ControllerProfile;
 import local.gtnh.terminal.StructureVariants;
 import net.minecraft.block.Block;
 import net.minecraft.item.ItemStack;
@@ -46,10 +47,19 @@ final class ChannelCatalog {
         for (GTStructureChannels channel : GTStructureChannels.values()) channels.add(channel.get());
         channels.addAll(ChannelDescription.getAll().keySet());
         ChannelDataAccessor.iterateChannelData(held).forEach(entry -> channels.add(entry.getKey()));
+        channels.removeIf(ControllerProfile::isReference);
         channels.remove(Settings.GLASS);
         channels.remove(Settings.COIL);
         channels.remove(Settings.HEIGHT);
         channels.remove(Settings.LENGTH);
+        return visibleChannels(channels);
+    }
+
+    static Set<String> machineChannels(ItemStack controller) {
+        return visibleChannels(ControllerProfile.channels(controller));
+    }
+
+    private static Set<String> visibleChannels(Set<String> channels) {
         channels.remove(Settings.HATCH);
         channels.remove(StructureLibAPI.CHANNEL_SHOW_ERROR);
         channels.remove("if_upgrade");

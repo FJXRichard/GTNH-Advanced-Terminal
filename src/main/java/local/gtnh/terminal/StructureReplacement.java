@@ -50,7 +50,7 @@ public final class StructureReplacement {
         Settings.setChannel(trigger, Settings.COIL, settings.coil + 1);
         ChannelDataAccessor.iterateChannelData(held).forEach(entry -> {
             String key = entry.getKey();
-            if (entry.getValue() > 0 && !Settings.COIL.equals(key) && !Settings.HEIGHT.equals(key)
+            if (entry.getValue() > 0 && !ControllerProfile.isReference(key) && !Settings.COIL.equals(key) && !Settings.HEIGHT.equals(key)
                 && !Settings.LENGTH.equals(key) && !Settings.HATCH.equals(key)) plan.loadVariants(key);
         });
         StructureTraversal.Result result = StructureTraversal.scan(target, plan.world, trigger, plan::planSwap);

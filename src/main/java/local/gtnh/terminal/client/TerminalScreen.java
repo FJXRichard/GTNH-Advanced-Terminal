@@ -14,19 +14,23 @@ import gregtech.api.GregTechAPI;
 import gregtech.api.enums.HeatingCoilLevel;
 import gregtech.common.blocks.BlockCasings5;
 import local.gtnh.terminal.AdvancedTerminal;
+import local.gtnh.terminal.ControllerProfile;
 import local.gtnh.terminal.Settings;
 import local.gtnh.terminal.TerminalContainer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.ChatComponentTranslation;
 import net.minecraft.util.StatCollector;
 
 public final class TerminalScreen extends TerminalPanelScreen {
     private static final int WIDTH = PANEL_WIDTH, HEIGHT = 280;
     private static final int PRIMARY_X = 60;
     private static final int CHOICE_HEIGHT = 24;
-    private static final int FIRST_ROW_Y = 24, ROW_PITCH = CHOICE_HEIGHT + 1;
+    private static final int FIRST_ROW_Y = 24;
+    private static final int CONTROLLER_X = 36, CONTROLLER_Y = 5, CONTROLLER_SIZE = 24;
+    private static final int MACHINE_ROW_Y = 31, MACHINE_ROW_HEIGHT = 23;
     private static final int FOOTER_HEIGHT = 14, FOOTER_BOTTOM = 12;
     private static final int FOOTER_Y = HEIGHT - FOOTER_BOTTOM - FOOTER_HEIGHT;
     private static final int RESULT_ROWS = 9;
@@ -36,6 +40,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private static final int FIRST_RESULT = 40;
     private static final int OTHER = 12, BACK = 13, UP = 14, DOWN = 15, APPLY = 16;
     private static final int COIL = 10, GLASS = 11;
+    private static final int CLEAR_CONTROLLER = 17;
 
     private enum Menu { MAIN, OTHER, GLASS_TIER, VALUES, NUMBER }
     private Menu menu = Menu.MAIN;
@@ -51,6 +56,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private final List<TerminalButton> rows = new ArrayList<>();
     private GuiButton up, down;
     private GuiButton clicked;
+    private ItemStack controllerIcon;
+    private boolean fromMachineChannels;
+    private int channelPage;
 
     public TerminalScreen(TerminalContainer container) {
         super(container, HEIGHT);
@@ -94,8 +102,12 @@ public final class TerminalScreen extends TerminalPanelScreen {
             button(APPLY, 14, 90, WIDTH - 28, 20, tr("apply"));
             return;
         }
+        boolean machinePage = menu == Menu.OTHER;
+        if (machinePage && controllerIcon != null) button(CLEAR_CONTROLLER, right - 20, 8, 20, 18, "×");
+        int first = machinePage ? MACHINE_ROW_Y : FIRST_ROW_Y;
+        int rowHeight = machinePage ? MACHINE_ROW_HEIGHT : CHOICE_HEIGHT;
         for (int i = 0; i < RESULT_ROWS; i++) {
-            rows.add(button(FIRST_RESULT + i, PADDING, FIRST_ROW_Y + ROW_PITCH * i, contentWidth, CHOICE_HEIGHT, ""));
+            rows.add(button(FIRST_RESULT + i, PADDING, first + (rowHeight + 1) * i, contentWidth, rowHeight, ""));
         }
         up = button(UP, PADDING, FOOTER_Y, 23, FOOTER_HEIGHT, "^");
         down = button(DOWN, right - 23, FOOTER_Y, 23, FOOTER_HEIGHT, "v");
@@ -115,11 +127,21 @@ public final class TerminalScreen extends TerminalPanelScreen {
         offset = 0;
         options.clear();
         if (view == Menu.OTHER) {
-            for (String key : ChannelCatalog.otherChannels(held())) {
+            controllerIcon = ControllerProfile.selected(held());
+            Iterable<String> keys = controllerIcon == null ? ChannelCatalog.otherChannels(held())
+                : ChannelCatalog.machineChannels(controllerIcon);
+            for (String key : keys) {
                 int selected = Settings.channel(held(), ChannelCatalog.nativeChannel(key));
-                String label = ChannelCatalog.label(key);
+                String label = Settings.COIL.equals(key) ? tr("coil") : Settings.GLASS.equals(key) ? tr("glass")
+                    : Settings.HEIGHT.equals(key) ? tr("controllerHeight")
+                    : Settings.LENGTH.equals(key) ? tr("controllerLength") : ChannelCatalog.label(key);
                 if (selected > 0) label += "  ·  " + ChannelCatalog.valueLabel(key, selected);
-                options.add(new Option(label, () -> openChannel(key, null)));
+                options.add(new Option(label, () -> {
+                    channelPage = offset;
+                    fromMachineChannels = true;
+                    if (Settings.GLASS.equals(key)) open(Menu.GLASS_TIER);
+                    else openChannel(key, null);
+                }));
             }
         } else if (view == Menu.GLASS_TIER) {
             options.add(new Option(tr("auto"), () -> select(Settings.GLASS, 0)));
@@ -150,7 +172,13 @@ public final class TerminalScreen extends TerminalPanelScreen {
         switch (menu) {
             case NUMBER: open(Menu.VALUES); break;
             case VALUES:
-                open(Settings.GLASS.equals(channel) ? Menu.GLASS_TIER : Settings.COIL.equals(channel) ? Menu.MAIN : Menu.OTHER);
+                if (Settings.GLASS.equals(channel)) open(Menu.GLASS_TIER);
+                else if (fromMachineChannels) returnToMachineChannels();
+                else open(Settings.COIL.equals(channel) ? Menu.MAIN : Menu.OTHER);
+                break;
+            case GLASS_TIER:
+                if (fromMachineChannels) returnToMachineChannels();
+                else open(Menu.MAIN);
                 break;
             default: open(Menu.MAIN); break;
         }
@@ -161,8 +189,34 @@ public final class TerminalScreen extends TerminalPanelScreen {
         if (stack == null || stack.getItem() != AdvancedTerminal.ITEM) return;
         Settings.setChannel(stack, ChannelCatalog.nativeChannel(name), value);
         StructureLib.instance().proxy().uploadChannels(stack);
-        if (Settings.GLASS.equals(name) || Settings.COIL.equals(name)) open(Menu.MAIN);
+        if (fromMachineChannels) returnToMachineChannels();
+        else if (Settings.GLASS.equals(name) || Settings.COIL.equals(name)) open(Menu.MAIN);
         else open(Menu.OTHER);
+    }
+
+    private void returnToMachineChannels() {
+        open(Menu.OTHER);
+        scroll(channelPage);
+    }
+
+    boolean dropController(ItemStack item, int mouseX, int mouseY) {
+        ItemStack terminal = held();
+        if (menu != Menu.OTHER || terminal == null || !overController(mouseX, mouseY)) return false;
+        if (!ControllerProfile.select(terminal, item)) {
+            mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.controllerUnsupported"));
+            return true;
+        }
+        StructureLib.instance().proxy().uploadChannels(terminal);
+        item.stackSize = 0; // NEI passes a drag preview (or a copy of the cursor stack).
+        open(Menu.OTHER);
+        return true;
+    }
+
+    private boolean overController(int mouseX, int mouseY) {
+        int x = panelCoordinate(mouseX, guiLeft);
+        int y = panelCoordinate(mouseY, guiTop);
+        return x >= CONTROLLER_X && x < CONTROLLER_X + CONTROLLER_SIZE
+            && y >= CONTROLLER_Y && y < CONTROLLER_Y + CONTROLLER_SIZE;
     }
 
     @Override
@@ -172,9 +226,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     private void activate(GuiButton button) {
         switch (button.id) {
-            case COIL: openChannel(Settings.COIL, null); break;
-            case GLASS: open(Menu.GLASS_TIER); break;
+            case COIL: fromMachineChannels = false; openChannel(Settings.COIL, null); break;
+            case GLASS: fromMachineChannels = false; open(Menu.GLASS_TIER); break;
             case OTHER: open(Menu.OTHER); break;
+            case CLEAR_CONTROLLER:
+                ControllerProfile.clear(held());
+                StructureLib.instance().proxy().uploadChannels(held());
+                open(Menu.OTHER);
+                break;
             case BACK: back(); break;
             case UP: scroll(-RESULT_ROWS); break;
             case DOWN: scroll(RESULT_ROWS); break;
@@ -194,7 +253,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void scroll(int amount) {
-        offset = Math.max(0, Math.min(offset + amount, options.size() - RESULT_ROWS));
+        int end = menu == Menu.OTHER ? Math.max(0, options.size() - 1) / RESULT_ROWS * RESULT_ROWS
+            : options.size() - RESULT_ROWS;
+        offset = Math.max(0, Math.min(offset + amount, end));
         refreshRows();
     }
 
@@ -215,7 +276,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
     @Override
     public void handleMouseInput() {
         int wheel = Mouse.getEventDWheel();
-        if (wheel != 0 && !rows.isEmpty()) scroll(wheel > 0 ? -1 : 1);
+        if (wheel != 0 && !rows.isEmpty()) {
+            int x = Mouse.getEventX() * width / mc.displayWidth;
+            int y = height - Mouse.getEventY() * height / mc.displayHeight - 1;
+            if (x >= guiLeft && x < guiLeft + xSize && y >= guiTop && y < guiTop + ySize) {
+                int step = menu == Menu.OTHER ? RESULT_ROWS : 1;
+                scroll(wheel > 0 ? -step : step);
+            }
+        }
         super.handleMouseInput();
     }
 
@@ -265,6 +333,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
             }
             int x = panelCoordinate(mx, guiLeft);
             int y = panelCoordinate(my, guiTop);
+            if (menu == Menu.OTHER && overController(mx, my)) {
+                drawHoveringText(java.util.Collections.singletonList(controllerIcon == null
+                    ? tr("controllerDrop") : controllerIcon.getDisplayName()), mx, my, fontRendererObj);
+            }
             if (menu == Menu.MAIN && x >= PRIMARY_X && x < WIDTH - PADDING) {
                 if (y >= COIL_Y && y < COIL_Y + CHOICE_HEIGHT && displayedCoil != null) {
                     drawHoveringText(java.util.Collections.singletonList(coilLabel(displayedCoil)), mx, my, fontRendererObj);
@@ -290,6 +362,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
     @Override
     protected void drawGuiContainerForegroundLayer(int mouseX, int mouseY) {
         boolean nei = Loader.isModLoaded("NotEnoughItems");
+        if (menu == Menu.OTHER && controllerIcon != null) {
+            drawIcon(controllerIcon, Math.round((CONTROLLER_X + 4) * panelScale),
+                Math.round((CONTROLLER_Y + 4) * panelScale), nei);
+        }
         for (Object entry : buttonList) {
             if (!(entry instanceof TerminalButton)) continue;
             TerminalButton button = (TerminalButton) entry;
@@ -297,15 +373,19 @@ public final class TerminalScreen extends TerminalPanelScreen {
             if (!button.visible || icon == null || icon.getItem() == null) continue;
             int x = button.iconX() - guiLeft;
             int y = button.iconY() - guiTop;
-            GL11.glPushMatrix();
-            GL11.glTranslatef(x, y, 0);
-            GL11.glScalef(panelScale, panelScale, 1);
-            try {
-                if (nei) TerminalNei.drawIcon(icon, 0, 0);
-                else drawVanillaIcon(icon, 0, 0);
-            } finally {
-                GL11.glPopMatrix();
-            }
+            drawIcon(icon, x, y, nei);
+        }
+    }
+
+    private void drawIcon(ItemStack icon, int x, int y, boolean nei) {
+        GL11.glPushMatrix();
+        GL11.glTranslatef(x, y, 0);
+        GL11.glScalef(panelScale, panelScale, 1);
+        try {
+            if (nei) TerminalNei.drawIcon(icon, 0, 0);
+            else drawVanillaIcon(icon, 0, 0);
+        } finally {
+            GL11.glPopMatrix();
         }
     }
 
@@ -377,7 +457,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
         } else {
             String heading = menu == Menu.OTHER ? tr("other") : menu == Menu.GLASS_TIER ? tr("voltage") : channelLabel();
             if (glassTier != null && menu == Menu.VALUES) heading += " · " + ChannelCatalog.voltage(glassTier);
-            line(trim(heading, WIDTH - 34 - PADDING), 34, 10);
+            if (menu == Menu.OTHER) {
+                theme.field.drawFramed(mc, CONTROLLER_X, CONTROLLER_Y, CONTROLLER_SIZE, CONTROLLER_SIZE);
+                String title = controllerIcon == null ? tr("controllerDrop") : controllerIcon.getDisplayName();
+                line(trim(title, WIDTH - 98), 67, 12);
+                if (controllerIcon != null && options.isEmpty()) centered(tr("controllerNoChannels"), WIDTH / 2, 74);
+            } else {
+                line(trim(heading, WIDTH - 34 - PADDING), 34, 10);
+            }
             if (menu == Menu.NUMBER) {
                 line(tr("manualHint"), 14, 46);
                 theme.field.drawFramed(mc, 14, 61, WIDTH - 28, 20);

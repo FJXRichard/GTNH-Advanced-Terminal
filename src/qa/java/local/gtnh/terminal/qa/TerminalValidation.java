@@ -29,6 +29,8 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import cpw.mods.fml.common.registry.GameRegistry;
 import codechicken.nei.ItemQuantityField;
+import codechicken.nei.ItemPanels;
+import codechicken.nei.PanelWidget;
 import codechicken.nei.NEIClientConfig;
 import codechicken.nei.NEIClientUtils;
 import gregtech.api.GregTechAPI;
@@ -41,6 +43,7 @@ import gregtech.common.blocks.BlockCasings5;
 import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
 import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
 import local.gtnh.terminal.AdvancedTerminal;
+import local.gtnh.terminal.ControllerProfile;
 import local.gtnh.terminal.Settings;
 import local.gtnh.terminal.TerminalContainer;
 import net.minecraft.block.Block;
@@ -84,6 +87,7 @@ public class TerminalValidation {
     private TileEntity wetHatch;
     private int themeIndex;
     private int fluidThemeIndex = -1;
+    private volatile boolean controllerSynced;
     private static final String[] THEME_PACKS = {
         "", "Modernity-GTNH-UI-2.9.X-7693280.zip", "Modernity-Dark-test.zip", "Modernity-2.9.x-fa35a3d.zip"
     };
@@ -170,8 +174,15 @@ public class TerminalValidation {
                 "main item buttons leave room around a 16-pixel icon");
             require(buttonIcon(button(mc.currentScreen, 10)) != null
                 && buttonIcon(button(mc.currentScreen, 11)) != null, "main settings show the current coil and glass");
+            checkControllerSlot(mc);
+            nextCapture(24);
+        } else if (stage == 24 && captured && controllerSynced) {
+            finishControllerSlot(mc);
             clickButton(mc, 11);
             nextCapture(13);
+        } else if (stage == 24 && ++clientTicks > 240) {
+            write("FAIL controller reference did not synchronize to server");
+            stage = -1;
         } else if (stage == 13 && captured) {
             clickButton(mc, 41);
             nextCapture(14);
@@ -368,6 +379,61 @@ public class TerminalValidation {
         }
     }
 
+    private void checkControllerSlot(Minecraft mc) {
+        clickButton(mc, 12);
+        GuiButton back = button(mc.currentScreen, 13);
+        int x = back.xPosition + 40, y = back.yPosition + 10;
+        ItemStack held = mc.thePlayer.getHeldItem();
+        int originalGlass = Settings.channel(held, Settings.GLASS);
+        ItemStack furnace = ItemList.Machine_Multi_BlastFurnace.get(1);
+        require(dragToSlot(furnace.copy(), x, y) == null, "NEI finishes its virtual drag");
+        require(ControllerProfile.selected(held).isItemEqual(furnace)
+            && ControllerProfile.channels(furnace).contains(Settings.COIL)
+            && !ControllerProfile.channels(furnace).contains(Settings.HEIGHT)
+            && optionCount(mc.currentScreen) == 1, "furnace profile shows only coil");
+        require(mc.thePlayer.inventory.getItemStack() == null
+            && Settings.channel(held, Settings.GLASS) == originalGlass, "virtual drag preserves cursor and channel settings");
+    }
+
+    private void finishControllerSlot(Minecraft mc) {
+        GuiButton back = button(mc.currentScreen, 13);
+        int x = back.xPosition + 40, y = back.yPosition + 10;
+        ItemStack tower = ItemList.MegaDistillationTower.get(1);
+        ItemStack held = mc.thePlayer.getHeldItem();
+        require(dragToSlot(tower.copy(), x, y) == null
+            && ControllerProfile.selected(held).isItemEqual(tower)
+            && ControllerProfile.channels(tower).contains(Settings.HEIGHT)
+            && !ControllerProfile.channels(tower).contains(Settings.COIL)
+            && optionCount(mc.currentScreen) == 1, "switching controller refreshes channel list");
+        clickButton(mc, 17);
+        require(ControllerProfile.selected(held) == null && optionCount(mc.currentScreen) > 9,
+            "clearing the virtual slot restores the global channel list");
+        clickButton(mc, 15);
+        try {
+            Field offset = mc.currentScreen.getClass().getDeclaredField("offset");
+            offset.setAccessible(true);
+            require(offset.getInt(mc.currentScreen) == 9, "machine channel pages advance by nine");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("read controller page", e);
+        }
+        clickButton(mc, 13);
+        log("PASS NEI virtual controller drag, per-machine channel filtering, clearing and pagination");
+    }
+
+    private static ItemStack dragToSlot(ItemStack drag, int x, int y) {
+        try {
+            Method click = PanelWidget.class.getDeclaredMethod("handleDraggedClick", int.class, int.class, int.class);
+            click.setAccessible(true);
+            ItemPanels.itemPanel.draggedStack = drag;
+            require((Boolean) click.invoke(ItemPanels.itemPanel, x, y, 0), "NEI handles controller dropped in slot");
+            return ItemPanels.itemPanel.draggedStack;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("dispatch NEI drag to terminal", e);
+        } finally {
+            ItemPanels.itemPanel.draggedStack = null;
+        }
+    }
+
     private static GuiButton button(GuiScreen screen, int id) {
         for (Object entry : screenButtons(screen)) {
             if (entry instanceof GuiButton && ((GuiButton) entry).id == id) return (GuiButton) entry;
@@ -471,6 +537,11 @@ public class TerminalValidation {
     @SubscribeEvent
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 24 && !captured && event.phase == TickEvent.Phase.END) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-1.6.0-controller-channels.png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            captured = true;
+        }
         if (stage == 19 && fluidThemeIndex >= 0 && clientTicks > 8 && !captured
             && event.phase == TickEvent.Phase.END && fluidDialog(mc)) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-1.5.2-fluid-" + THEME_NAMES[fluidThemeIndex] + ".png",
@@ -489,8 +560,15 @@ public class TerminalValidation {
     }
     @SubscribeEvent
     public void player(TickEvent.PlayerTickEvent e) {
-        if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)
-            || (stage != 1 && stage != 5 && stage != 17 && stage != 20 && stage != 22)) return;
+        if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)) return;
+        if (stage == 24) {
+            ItemStack controller = ControllerProfile.selected(e.player.getHeldItem());
+            if (controller != null && controller.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1))) {
+                controllerSynced = true;
+            }
+            return;
+        }
+        if (stage != 1 && stage != 5 && stage != 17 && stage != 20 && stage != 22) return;
         EntityPlayerMP p = (EntityPlayerMP)e.player;
         if (testSave == null || !testSave.getFileName().toString().equals(p.worldObj.getWorldInfo().getWorldName())
             || ++ticks < 80) return;

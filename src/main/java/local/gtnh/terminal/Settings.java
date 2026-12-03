@@ -108,6 +108,7 @@ public final class Settings {
 
     ItemStack trigger(ItemStack held, IConstructable target) {
         ItemStack result = held.copy();
+        ControllerProfile.clear(result);
         result.stackSize = 1;
         String masterDimension = masterDimension(target);
         if (masterDimension != null) {
@@ -126,7 +127,7 @@ public final class Settings {
         return result;
     }
 
-    private static String masterDimension(IConstructable target) {
+    static String masterDimension(IConstructable target) {
         switch (target.getClass().getName()) {
             case "goodgenerator.blocks.tileEntity.MTEYottaFluidTank":
             case "bartworks.common.tileentities.multis.MTEManualTrafo":
