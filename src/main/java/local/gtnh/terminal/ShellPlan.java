@@ -1,0 +1,149 @@
+package local.gtnh.terminal;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import com.gtnewhorizon.structurelib.StructureLibAPI;
+import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
+import com.gtnewhorizon.structurelib.structure.IItemSource;
+import com.gtnewhorizon.structurelib.structure.IStructureElement.PlaceResult;
+import com.gtnewhorizon.structurelib.structure.IStructureWalker;
+import com.gtnewhorizon.structurelib.structure.StructureUtility;
+import gregtech.api.GregTechAPI;
+import gregtech.api.interfaces.IHeatingCoil;
+import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
+import gregtech.api.metatileentity.implementations.MTEHatch;
+import gregtech.common.blocks.BlockCasings5;
+import gregtech.common.misc.GTStructureChannels;
+import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
+import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
+import net.minecraft.block.Block;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.item.ItemStack;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.World;
+
+/** Material take-off and casing-only construction for the two supported GT layouts.
+ * Traverse the installed machine's pieces so all rotations and flips use StructureLib's own transform. */
+final class ShellPlan {
+    private final EntityPlayerMP actor;
+    private final TileEntity controller;
+    private final World world;
+    private final Settings settings;
+    private final List<Cell> cells = new ArrayList<>();
+    private int blocked, manual, unloaded;
+    private boolean furnace;
+    private int height;
+
+    ShellPlan(EntityPlayerMP actor, TileEntity controller, Settings settings) {
+        this.actor = actor;
+        this.controller = controller;
+        this.world = controller.getWorldObj();
+        this.settings = settings;
+    }
+    static boolean supports(IConstructable target) {
+        return target.getClass() == MTEElectricBlastFurnace.class || target.getClass() == MTEDistillationTower.class;
+    }
+    void scan(IConstructable target, ItemStack trigger) {
+        furnace = target instanceof MTEElectricBlastFurnace;
+        if (furnace) {
+            MTEElectricBlastFurnace machine = (MTEElectricBlastFurnace) target;
+            machine.getStructureDefinition().iterate("main", world, machine.getExtendedFacing(),
+                controller.xCoord, controller.yCoord, controller.zCoord, 1, 3, 0, walker());
+        } else {
+            height = GTStructureChannels.STRUCTURE_HEIGHT.getValueLimited(trigger, 3, 12);
+            MTEDistillationTower tower = (MTEDistillationTower) target;
+            for (int layer = 0; layer < height; layer++) {
+                String piece = layer == 0 ? "base" : layer == height - 1 ? "topHint" : "layerHint";
+                tower.getStructureDefinition().iterate(piece, world, tower.getExtendedFacing(),
+                    controller.xCoord, controller.yCoord, controller.zCoord, 1, layer, 0, walker());
+            }
+        }
+    }
+    private <T> IStructureWalker<T> walker() {
+        return IStructureWalker.ignoreBlockUnloaded((element, w, x, y, z, a, b, c) -> {
+            if (!w.blockExists(x,y,z)) { unloaded++; return true; }
+            if (x == controller.xCoord && y == controller.yCoord && z == controller.zCoord) return true;
+            boolean center = a == 0 && c == 1;
+            boolean coilLayer = furnace && (b == -1 || b == -2);
+            boolean mustBeAir = center && (coilLayer || (!furnace && b < 0 && -b < height - 1));
+            if (mustBeAir) {
+                if (!w.isAirBlock(x,y,z)) blocked++;
+                return true;
+            }
+            TileEntity tile = w.getTileEntity(x,y,z);
+            boolean hatch = tile instanceof IGregTechTileEntity && ((IGregTechTileEntity) tile).getMetaTileEntity() instanceof MTEHatch;
+            if (furnace && center && b == -3) {
+                if (tile instanceof IGregTechTileEntity && ((IGregTechTileEntity) tile).getMetaTileEntity()
+                        instanceof gregtech.api.metatileentity.implementations.MTEHatchMuffler) return true;
+                if (w.isAirBlock(x,y,z)) manual++; else blocked++;
+                return true;
+            }
+            if (!coilLayer && hatch) return true;
+            Block block = coilLayer ? GregTechAPI.sBlockCasings5 : casing();
+            int meta = coilLayer ? BlockCasings5.getMetaFromCoilHeat(settings.material()) : casingMeta();
+            Block existing = w.getBlock(x,y,z);
+            if (coilLayer && existing instanceof IHeatingCoil
+                && ((IHeatingCoil) existing).getCoilHeat(w.getBlockMetadata(x,y,z)) == settings.material()) return true;
+            if (existing == block && w.getBlockMetadata(x,y,z) == meta) return true;
+            if (tile != null || !StructureLibAPI.isBlockTriviallyReplaceable(w,x,y,z,actor)) blocked++;
+            else cells.add(new Cell(x,y,z,block,meta));
+            return true;
+        });
+    }
+    private Block casing() { return furnace ? GregTechAPI.sBlockCasings1 : GregTechAPI.sBlockCasings4; }
+    private int casingMeta() { return furnace ? 11 : 1; }
+    void report(MeMaterials me) {
+        if (furnace) bill(GregTechAPI.sBlockCasings5, BlockCasings5.getMetaFromCoilHeat(settings.material()), me);
+        bill(casing(), casingMeta(), me);
+        if (!settings.shellOnly) TerminalItem.say(actor,"hatchEstimate");
+        feedback();
+    }
+    private void bill(Block block, int meta, MeMaterials me) {
+        ItemStack example = new ItemStack(block,1,meta);
+        int needed = 0, have = 0;
+        for (Cell cell : cells) if (cell.block == block && cell.meta == meta) needed++;
+        if (me != null) {
+            have = me.extract(example, Integer.MAX_VALUE, true);
+        } else {
+            for (int slot = 0; slot < actor.inventory.getSizeInventory(); slot++) {
+                ItemStack stack = actor.inventory.getStackInSlot(slot);
+                if (stack != null && stack.isItemEqual(example) && ItemStack.areItemStackTagsEqual(stack, example)) have += stack.stackSize;
+            }
+        }
+        TerminalItem.say(actor, me == null ? "bill" : "aeBill", example.func_151000_E(), needed, have, Math.max(0, needed-have));
+    }
+    void build(IItemSource inventory) {
+        int placed = 0;
+        for (Cell cell : cells) {
+            ItemStack example = new ItemStack(cell.block,1,cell.meta);
+            if (!world.canMineBlock(actor,cell.x,cell.y,cell.z) || !actor.canPlayerEdit(cell.x,cell.y,cell.z,1,example)) {
+                blocked++;
+                continue;
+            }
+            IItemSource source = actor.capabilities.isCreativeMode
+                ? (filter, simulate, count) -> filter.test(example) ? Collections.singletonMap(example,1) : Collections.emptyMap()
+                : inventory;
+            if (StructureUtility.survivalPlaceBlock(cell.block,cell.meta,world,cell.x,cell.y,cell.z,source,actor,null)
+                    == PlaceResult.ACCEPT && world.getBlock(cell.x,cell.y,cell.z) == cell.block) placed++;
+        }
+        if (placed == cells.size() && blocked == 0 && unloaded == 0) {
+            TerminalItem.say(actor, "constructionDone", placed);
+        } else {
+            TerminalItem.say(actor, "shellPlaced", placed, cells.size() - placed);
+        }
+        feedback();
+    }
+    private void feedback() {
+        if (manual != 0) TerminalItem.say(actor,"muffler");
+        if (blocked != 0) TerminalItem.say(actor,"blocked",blocked);
+        if (unloaded != 0) TerminalItem.say(actor,"unloaded",unloaded);
+    }
+    private static final class Cell {
+        final int x,y,z,meta;
+        final Block block;
+        Cell(int x,int y,int z,Block block,int meta) {
+            this.x=x; this.y=y; this.z=z; this.block=block; this.meta=meta;
+        }
+    }
+}

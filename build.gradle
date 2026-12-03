@@ -1,0 +1,38 @@
+plugins {
+    id 'java'
+    id 'com.gtnewhorizons.retrofuturagradle' version '2.0.6'
+}
+
+group = 'local.gtnh.terminal'
+version = '1.5.3'
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(8)
+}
+minecraft {
+    mcVersion = '1.7.10'
+}
+repositories {
+    maven { url = uri('https://nexus.gtnewhorizons.com/repository/public/') }
+    maven {
+        url = uri('https://jitpack.io')
+        content { includeGroup('com.github.LegacyModdingMC.UniMixins') }
+    }
+}
+dependencies {
+    compileOnly('com.github.LegacyModdingMC.UniMixins:unimixins-all-1.7.10:0.3.1:dev') { transitive = false }
+    compileOnly('com.github.GTNewHorizons:GT5-Unofficial:5.09.54.277:dev') { transitive = false }
+    compileOnly('com.github.GTNewHorizons:StructureLib:1.4.47:dev') { transitive = false }
+    compileOnly('com.github.GTNewHorizons:GTNHLib:0.11.58:dev') { transitive = false }
+    compileOnly('com.github.GTNewHorizons:ModularUI2:2.3.97-1.7.10:dev') { transitive = false }
+    compileOnly('com.github.GTNewHorizons:Applied-Energistics-2-Unofficial:rv3-beta-1104-GTNH:dev') { transitive = false }
+    compileOnly('com.github.GTNewHorizons:NotEnoughItems:2.8.176-GTNH:dev') { transitive = false }
+}
+if (providers.gradleProperty('terminalQa').isPresent()) {
+    sourceSets.main.java.srcDir('src/qa/java')
+    base.archivesName = 'gtnh-advanced-terminal-qa'
+    tasks.named('jar') { include 'local/gtnh/terminal/qa/**' }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

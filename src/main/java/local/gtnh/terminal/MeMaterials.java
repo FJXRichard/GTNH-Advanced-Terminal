@@ -1,0 +1,189 @@
+package local.gtnh.terminal;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+import appeng.api.AEApi;
+import appeng.api.config.Actionable;
+import appeng.api.config.SecurityPermissions;
+import appeng.api.networking.IGrid;
+import appeng.api.networking.IGridHost;
+import appeng.api.networking.IGridNode;
+import appeng.api.networking.security.ISecurityGrid;
+import appeng.api.networking.security.PlayerSource;
+import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.data.IAEItemStack;
+import com.gtnewhorizon.structurelib.structure.IItemSource;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.World;
+import net.minecraftforge.common.util.ForgeDirection;
+
+/** A per-operation view of the bound, loaded ME network. */
+final class MeMaterials implements IItemSource {
+    enum Access { BIND, TAKE, EXCHANGE, RECOVER }
+
+    private final IMEMonitor<IAEItemStack> items;
+    private final PlayerSource source;
+    private final boolean canExtract;
+
+    private MeMaterials(IMEMonitor<IAEItemStack> items, EntityPlayerMP player, boolean canExtract) {
+        this.items = items;
+        source = new PlayerSource(player, null);
+        this.canExtract = canExtract;
+    }
+
+    static void bind(ItemStack terminal, EntityPlayerMP player, TileEntity tile, int side) {
+        ForgeDirection direction = ForgeDirection.getOrientation(side);
+        IGridNode node = nodeAt(tile, direction);
+        if (node == null) {
+            direction = ForgeDirection.UNKNOWN;
+            node = nodeAt(tile, direction);
+        }
+        if (open(node, player, Access.BIND) == null) return;
+
+        NBTTagCompound link = new NBTTagCompound();
+        link.setInteger("Dimension", tile.getWorldObj().provider.dimensionId);
+        link.setInteger("X", tile.xCoord);
+        link.setInteger("Y", tile.yCoord);
+        link.setInteger("Z", tile.zCoord);
+        link.setInteger("Side", direction.ordinal());
+        Settings.bindME(terminal, link);
+        player.inventory.markDirty();
+        TerminalItem.say(player, "aeBound", tile.xCoord, tile.yCoord, tile.zCoord);
+    }
+
+    static MeMaterials resolve(ItemStack terminal, World world, EntityPlayerMP player, Access access) {
+        NBTTagCompound data = terminal.getTagCompound();
+        if (data == null || !data.hasKey(Settings.LINK_TAG, 10)) {
+            if (access != Access.RECOVER) TerminalItem.say(player, "aeUnbound");
+            return null;
+        }
+        NBTTagCompound link = data.getCompoundTag(Settings.LINK_TAG);
+        if (link.getInteger("Dimension") != world.provider.dimensionId) {
+            if (access != Access.RECOVER) TerminalItem.say(player, "aeDimension");
+            return null;
+        }
+        int x = link.getInteger("X"), y = link.getInteger("Y"), z = link.getInteger("Z");
+        TileEntity tile = world.blockExists(x, y, z) ? world.getTileEntity(x, y, z) : null;
+        return open(nodeAt(tile, ForgeDirection.getOrientation(link.getInteger("Side"))), player, access);
+    }
+
+    private static IGridNode nodeAt(TileEntity tile, ForgeDirection side) {
+        return tile instanceof IGridHost && !tile.isInvalid() ? ((IGridHost) tile).getGridNode(side) : null;
+    }
+
+    private static MeMaterials open(IGridNode node, EntityPlayerMP player, Access access) {
+        IGrid grid = node == null ? null : node.getGrid();
+        if (grid == null || !node.isActive()) {
+            if (access != Access.RECOVER) TerminalItem.say(player, "aeOffline");
+            return null;
+        }
+        ISecurityGrid security = grid.getCache(ISecurityGrid.class);
+        boolean extract = security != null && security.hasPermission(player, SecurityPermissions.EXTRACT);
+        boolean inject = security != null && security.hasPermission(player, SecurityPermissions.INJECT);
+        boolean allowed;
+        switch (access) {
+            case TAKE: allowed = extract; break;
+            case EXCHANGE: allowed = extract && inject; break;
+            case RECOVER: allowed = inject; break;
+            default: allowed = extract || inject; break;
+        }
+        if (!allowed) {
+            if (access != Access.RECOVER) TerminalItem.say(player, access == Access.EXCHANGE ? "aeReplaceDenied"
+                : access == Access.TAKE ? "aeExtractDenied" : "aeRecoverDenied");
+            return null;
+        }
+        IStorageGrid storage = grid.getCache(IStorageGrid.class);
+        IMEMonitor<IAEItemStack> items = storage == null ? null : storage.getItemInventory();
+        if (items == null) {
+            if (access != Access.RECOVER) TerminalItem.say(player, "aeOffline");
+            return null;
+        }
+        return new MeMaterials(items, player, extract);
+    }
+
+    @Override
+    public Map<ItemStack, Integer> take(Predicate<ItemStack> filter, boolean simulate, int count) {
+        Map<ItemStack, Integer> result = new LinkedHashMap<>();
+        if (count <= 0) return result;
+        List<IAEItemStack> candidates = new ArrayList<>();
+        for (IAEItemStack stored : items.getStorageList()) {
+            if (stored.getStackSize() > 0 && filter.test(stored.getItemStack())) candidates.add(stored.copy());
+        }
+        for (IAEItemStack candidate : candidates) {
+            IAEItemStack extracted = items.extractItems(candidate.setStackSize(count), action(simulate), source);
+            if (extracted == null || extracted.getStackSize() <= 0) continue;
+            int amount = (int) extracted.getStackSize();
+            result.put(extracted.getItemStack(), amount);
+            count -= amount;
+            if (count <= 0) break;
+        }
+        return result;
+    }
+
+    @Override
+    public boolean takeOne(ItemStack stack, boolean simulate) {
+        if (stack == null || stack.getItem() == null || stack.stackSize != 1) throw new IllegalArgumentException();
+        return extract(stack, 1, simulate) == 1;
+    }
+
+    @Override
+    public boolean takeAll(ItemStack stack, boolean simulate) {
+        if (stack == null || stack.getItem() == null) throw new IllegalArgumentException();
+        if (extract(stack, stack.stackSize, true) != stack.stackSize) return false;
+        if (simulate) return true;
+        int taken = extract(stack, stack.stackSize, false);
+        if (taken == stack.stackSize) return true;
+        if (taken > 0) {
+            ItemStack partial = stack.copy();
+            partial.stackSize = taken;
+            restore(partial);
+        }
+        return false;
+    }
+
+    int extract(ItemStack stack, int count, boolean simulate) {
+        IAEItemStack request = AEApi.instance().storage().createItemStack(stack);
+        IAEItemStack output = items.extractItems(request.setStackSize(count), action(simulate), source);
+        return output == null ? 0 : (int) output.getStackSize();
+    }
+
+    boolean exchange(ItemStack replacement, ItemStack previous) {
+        if (!takeOne(replacement, false)) return false;
+        if (insert(previous, false) == null) return true;
+        restore(replacement);
+        return false;
+    }
+
+    ItemStack deposit(ItemStack stack, boolean simulate) {
+        IAEItemStack remainder = insert(stack, simulate);
+        return remainder == null ? null : remainder.getItemStack();
+    }
+
+    int undoDeposit(ItemStack stack) {
+        return canExtract ? extract(stack, stack.stackSize, false) : 0;
+    }
+
+    private IAEItemStack insert(ItemStack stack, boolean simulate) {
+        return items.injectItems(AEApi.instance().storage().createItemStack(stack), action(simulate), source);
+    }
+
+    private void restore(ItemStack stack) {
+        IAEItemStack remainder = insert(stack, false);
+        if (remainder == null) return;
+        ItemStack refund = remainder.getItemStack();
+        source.player.inventory.addItemStackToInventory(refund);
+        if (refund.stackSize > 0) source.player.entityDropItem(refund, 0.0f);
+    }
+
+    private static Actionable action(boolean simulate) {
+        return simulate ? Actionable.SIMULATE : Actionable.MODULATE;
+    }
+}

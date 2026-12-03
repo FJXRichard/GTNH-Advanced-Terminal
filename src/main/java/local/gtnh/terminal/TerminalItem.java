@@ -1,0 +1,181 @@
+package local.gtnh.terminal;
+
+import java.util.List;
+import appeng.api.networking.IGridHost;
+import com.gtnewhorizon.structurelib.StructureLibAPI;
+import com.gtnewhorizon.structurelib.ConfigurationHandler;
+import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
+import com.gtnewhorizon.structurelib.alignment.constructable.IConstructableProvider;
+import com.gtnewhorizon.structurelib.alignment.constructable.ISurvivalConstructable;
+import com.gtnewhorizon.structurelib.item.ItemConstructableTrigger;
+import com.gtnewhorizon.structurelib.structure.IItemSource;
+import com.gtnewhorizon.structurelib.structure.ISurvivalBuildEnvironment;
+import com.gtnewhorizon.structurelib.util.InventoryIterable;
+import com.gtnewhorizon.structurelib.util.InventoryUtility;
+import gregtech.api.GregTechAPI;
+import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
+import gregtech.api.metatileentity.implementations.MTEHatch;
+import net.minecraft.creativetab.CreativeTabs;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ChatComponentTranslation;
+import net.minecraft.util.StatCollector;
+import net.minecraft.world.World;
+import net.minecraftforge.common.util.FakePlayer;
+
+public final class TerminalItem extends ItemConstructableTrigger {
+    TerminalItem() {
+        setMaxStackSize(1);
+        setCreativeTab(CreativeTabs.tabTools);
+        setUnlocalizedName("gtnhterminal.advanced_terminal");
+        setTextureName("gtnhterminal:advanced_terminal");
+    }
+    @Override
+    public ItemStack onItemRightClick(ItemStack held, World world, EntityPlayer player) {
+        if (!world.isRemote && !(player instanceof FakePlayer)) {
+            Settings.migrate(held);
+            player.openGui(AdvancedTerminal.instance, 0, world, 0, 0, 0);
+        }
+        return held;
+    }
+    @Override
+    public void onUpdate(ItemStack held, World world, net.minecraft.entity.Entity entity, int slot, boolean selected) {
+        if (!world.isRemote) Settings.migrate(held);
+    }
+    @Override
+    public boolean onItemUse(ItemStack held, EntityPlayer player, World world, int x, int y, int z,
+        int side, float hitX, float hitY, float hitZ) {
+        // The block packet has now been sent. Suppress the following use-in-air/settings packet.
+        if (!world.isRemote) return false;
+        TileEntity tile = world.getTileEntity(x, y, z);
+        return targetAt(tile) != null || (player.isSneaking() && tile instanceof IGridHost);
+    }
+    private static IConstructable targetAt(TileEntity tile) {
+        return tile instanceof IConstructableProvider ? ((IConstructableProvider) tile).getConstructable()
+            : tile instanceof IConstructable ? (IConstructable) tile : null;
+    }
+    @Override
+    public boolean onItemUseFirst(ItemStack stack, EntityPlayer player, World world, int x, int y, int z,
+        int side, float hitX, float hitY, float hitZ) {
+        TileEntity tile = world.getTileEntity(x, y, z);
+        IConstructable target = targetAt(tile);
+        if (player instanceof FakePlayer) return false;
+        if (target == null) {
+            if (!world.isRemote && player.isSneaking() && player instanceof EntityPlayerMP && tile instanceof IGridHost) {
+                MeMaterials.bind(stack, (EntityPlayerMP) player, tile, side);
+                return true;
+            }
+            return false;
+        }
+        Settings settings = new Settings(stack);
+        ItemStack trigger = settings.trigger(stack, target);
+        if (world.isRemote) {
+            if (!player.isSneaking()) {
+                StructureLibAPI.startHinting(world);
+                try { target.construct(trigger, true); }
+                finally { StructureLibAPI.endHinting(world); }
+            }
+            // Forge sends the normal block-use packet when this hook returns false on the client.
+            return false;
+        }
+        if (!(player instanceof EntityPlayerMP)) return true;
+        EntityPlayerMP actor = (EntityPlayerMP) player;
+        if (player.isSneaking() && (!world.canMineBlock(player, x, y, z) || !player.canPlayerEdit(x,y,z,side,stack))) {
+            say(player, "denied");
+            return true;
+        }
+        MeMaterials me = null;
+        if (player.isSneaking() && settings.dismantle) {
+            StructureDismantle.request(target, tile, actor, trigger);
+            return true;
+        }
+        boolean replacing = player.isSneaking() && settings.replaceBlocks;
+        if (settings.useAE && (replacing || !actor.capabilities.isCreativeMode)
+            && (player.isSneaking() || ShellPlan.supports(target))) {
+            me = MeMaterials.resolve(stack, world, actor, replacing ? MeMaterials.Access.EXCHANGE : MeMaterials.Access.TAKE);
+            if (me == null) return true;
+        }
+        if (replacing) {
+            if (!StructureReplacement.apply(target, tile, actor, stack, trigger, settings, me)) {
+                say(actor, "replaceUnsupported");
+            }
+            return true;
+        }
+        if (ShellPlan.supports(target)) {
+            ShellPlan plan = new ShellPlan(actor, tile, settings);
+            plan.scan(target, trigger);
+            if (!player.isSneaking()) {
+                plan.report(me);
+                return true;
+            }
+            if (settings.shellOnly) {
+                try {
+                    plan.build(me == null ? backpack(actor) : me);
+                } finally {
+                    if (me == null && !actor.capabilities.isCreativeMode) syncConstructionInventory(actor);
+                }
+                return true;
+            }
+        } else if (!player.isSneaking()) {
+            say(player, "nativePreview");
+            return true;
+        }
+        if (actor.capabilities.isCreativeMode) {
+            if (!CreativeStructureBuild.apply(target, tile, actor, stack, trigger, settings.shellOnly)) {
+                say(actor, "previewOnly");
+            }
+            return true;
+        }
+        if (!(target instanceof ISurvivalConstructable)) {
+            say(player, "previewOnly");
+            return true;
+        }
+        IItemSource inventory = me == null ? backpack(player) : me;
+        IItemSource source = settings.shellOnly
+            ? (filter, simulate, count) -> inventory.take(s -> !isHatch(s) && filter.test(s), simulate, count)
+            : inventory;
+        int budget = Math.max(1, ConfigurationHandler.INSTANCE.getAutoPlaceBudget());
+        int placed;
+        try {
+            placed = ((ISurvivalConstructable) target).survivalConstruct(trigger, budget,
+                ISurvivalBuildEnvironment.create(source, actor));
+        } finally {
+            if (me == null) syncConstructionInventory(actor);
+        }
+        if (placed > 0) say(actor, ConstructionStatus.complete(target, tile, trigger, actor, settings.shellOnly)
+            ? "constructionDone" : "nativePlaced", placed);
+        else say(actor, placed == -1 ? "nativeDone" : placed == -2 ? "previewOnly" : "nativePending");
+        return true;
+    }
+    private static void syncConstructionInventory(EntityPlayerMP actor) {
+        actor.inventory.markDirty();
+        // The vanilla block-use handler can suppress slot deltas while updating the container cache.
+        actor.sendContainerToPlayer(actor.inventoryContainer);
+    }
+    static IItemSource backpack(EntityPlayer actor) {
+        InventoryIterable<?> slots = new InventoryIterable<>(actor.inventory);
+        return (filter, simulate, count) -> InventoryUtility.takeFromInventory(slots, filter, simulate, count, false);
+    }
+    static boolean isHatch(ItemStack stack) {
+        int id = stack.getItemDamage();
+        return stack.getItem() == Item.getItemFromBlock(GregTechAPI.sBlockMachines)
+            && id >= 0 && id < GregTechAPI.METATILEENTITIES.length && GregTechAPI.METATILEENTITIES[id] instanceof MTEHatch;
+    }
+    static boolean isHatchAt(TileEntity tile) {
+        return tile instanceof IGregTechTileEntity && ((IGregTechTileEntity) tile).getMetaTileEntity() instanceof MTEHatch;
+    }
+    static void say(EntityPlayer player, String key, Object... args) {
+        player.addChatMessage(new ChatComponentTranslation("terminal." + key, args));
+    }
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void addInformation(ItemStack stack, EntityPlayer player, List lines, boolean advanced) {
+        Settings settings = new Settings(stack);
+        lines.add(StatCollector.translateToLocal("terminal.tip"));
+        lines.add(StatCollector.translateToLocal("terminal.controls"));
+        lines.add(settings.material().getName() + "  " + settings.material().getHeat() + " K");
+    }
+}

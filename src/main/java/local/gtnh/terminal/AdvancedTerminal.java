@@ -1,0 +1,57 @@
+package local.gtnh.terminal;
+
+import cpw.mods.fml.common.Mod;
+import cpw.mods.fml.common.SidedProxy;
+import cpw.mods.fml.common.event.FMLInitializationEvent;
+import cpw.mods.fml.common.event.FMLPreInitializationEvent;
+import cpw.mods.fml.common.network.IGuiHandler;
+import cpw.mods.fml.common.network.NetworkRegistry;
+import cpw.mods.fml.common.registry.GameRegistry;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.world.World;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.oredict.ShapedOreRecipe;
+
+@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.5.3",
+    acceptedMinecraftVersions = "[1.7.10]",
+    dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
+public class AdvancedTerminal {
+    public static final String ID = "gtnhterminal";
+    public static final int DISMANTLE_CONFIRM_GUI = 1;
+    @Mod.Instance(ID) public static AdvancedTerminal instance;
+    @SidedProxy(clientSide = "local.gtnh.terminal.client.ClientGui", serverSide = "local.gtnh.terminal.AdvancedTerminal$Gui")
+    public static Gui gui;
+    public static final TerminalItem ITEM = new TerminalItem();
+
+    @Mod.EventHandler
+    public void preInit(FMLPreInitializationEvent event) {
+        GameRegistry.registerItem(ITEM, "advanced_terminal");
+        MinecraftForge.EVENT_BUS.register(new StructureDismantle());
+        NetworkRegistry.INSTANCE.registerGuiHandler(this, gui);
+    }
+
+    @Mod.EventHandler
+    public void init(FMLInitializationEvent event) {
+        gui.init();
+        GameRegistry.addRecipe(new ShapedOreRecipe(new ItemStack(ITEM), "SGS", "PBP", "SRS",
+            'S', "screwSteel", 'G', "paneGlass", 'P', "plateSteel", 'B', Items.book, 'R', "dustRedstone"));
+    }
+
+    public static class Gui implements IGuiHandler {
+        public void init() {}
+        @Override
+        public Object getServerGuiElement(int id, EntityPlayer player, World world, int x, int y, int z) {
+            if (id == DISMANTLE_CONFIRM_GUI) return DismantleConfirmation.pending(player);
+            return id == 0 && holding(player) ? new TerminalContainer(player) : null;
+        }
+        @Override
+        public Object getClientGuiElement(int id, EntityPlayer player, World world, int x, int y, int z) {
+            return null;
+        }
+        protected boolean holding(EntityPlayer player) {
+            return player.getHeldItem() != null && player.getHeldItem().getItem() == ITEM;
+        }
+    }
+}

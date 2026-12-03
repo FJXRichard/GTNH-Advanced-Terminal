@@ -1,0 +1,1002 @@
+package local.gtnh.terminal.qa;
+
+import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import appeng.api.AEApi;
+import appeng.api.config.Actionable;
+import appeng.api.networking.IGridHost;
+import appeng.api.networking.IGridNode;
+import appeng.api.networking.security.PlayerSource;
+import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.data.IAEItemStack;
+import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
+import cpw.mods.fml.common.FMLCommonHandler;
+import cpw.mods.fml.common.Mod;
+import cpw.mods.fml.common.event.FMLInitializationEvent;
+import cpw.mods.fml.common.eventhandler.SubscribeEvent;
+import cpw.mods.fml.common.gameevent.TickEvent;
+import cpw.mods.fml.common.registry.GameRegistry;
+import codechicken.nei.ItemQuantityField;
+import codechicken.nei.NEIClientConfig;
+import codechicken.nei.NEIClientUtils;
+import gregtech.api.GregTechAPI;
+import gregtech.api.enums.HeatingCoilLevel;
+import gregtech.api.enums.ItemList;
+import gregtech.api.interfaces.IItemContainer;
+import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
+import gregtech.api.util.GlassTier;
+import gregtech.common.blocks.BlockCasings5;
+import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
+import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
+import local.gtnh.terminal.AdvancedTerminal;
+import local.gtnh.terminal.Settings;
+import local.gtnh.terminal.TerminalContainer;
+import net.minecraft.block.Block;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiMainMenu;
+import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.resources.ResourcePackRepository;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.init.Items;
+import net.minecraft.inventory.Container;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.inventory.InventoryCrafting;
+import net.minecraft.item.ItemBlock;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.crafting.CraftingManager;
+import net.minecraft.init.Blocks;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.World;
+import net.minecraft.world.WorldSettings;
+import net.minecraft.world.WorldType;
+import net.minecraft.util.ScreenShotHelper;
+import net.minecraft.util.Vec3;
+import net.minecraftforge.common.util.ForgeDirection;
+import net.minecraftforge.fluids.FluidRegistry;
+import net.minecraftforge.fluids.FluidStack;
+import net.minecraftforge.fluids.IFluidHandler;
+import net.minecraftforge.oredict.OreDictionary;
+
+/** Optional test mod. Only runs in a marked isolated client and its own named flat world. */
+@Mod(modid="terminalvalidation", name="Terminal validation", version="1", dependencies="required-after:gtnhterminal")
+public class TerminalValidation {
+    private static final String WORLD = System.getProperty("terminal.validation.world", "Terminal-validation");
+    private volatile int stage;
+    private boolean captured;
+    private volatile int editedGlass;
+    private int ticks;
+    private int clientTicks, towerX, towerY, towerZ;
+    private int aeX;
+    private TileEntity wetHatch;
+    private int themeIndex;
+    private int fluidThemeIndex = -1;
+    private static final String[] THEME_PACKS = {
+        "", "Modernity-GTNH-UI-2.9.X-7693280.zip", "Modernity-Dark-test.zip", "Modernity-2.9.x-fa35a3d.zip"
+    };
+    private static final String[] THEME_NAMES = {"vanilla", "modernity", "dark", "modernity-items"};
+    private File directory;
+    @Mod.EventHandler
+    public void init(FMLInitializationEvent event) {
+        directory = Minecraft.getMinecraft().mcDataDir;
+        if (new File(directory,".terminal-validation").isFile()) FMLCommonHandler.instance().bus().register(this);
+    }
+    @SubscribeEvent
+    public void client(TickEvent.ClientTickEvent e) {
+        if (e.phase != TickEvent.Phase.END) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (stage >= 19 && stage <= 22 && ++clientTicks > 300) {
+            write("FAIL dismantle confirmation timed out at stage " + stage);
+            stage = -1;
+        }
+        if (stage == 19 && fluidDialog(mc) && (fluidThemeIndex < 0 || captured) && fluidThemeIndex < 2) {
+            selectTheme(mc, ++fluidThemeIndex);
+            nextCapture(19);
+        } else if (stage == 19 && captured && fluidDialog(mc)) {
+            clientTicks = 0;
+            stage = 20;
+            clickButton(mc, 0);
+        } else if (stage == 21 && fluidDialog(mc) && clientTicks > 8) {
+            clientTicks = 0;
+            stage = 22;
+            clickButton(mc, 1);
+        }
+        if (stage == 3 && mc.theWorld != null) {
+            stage = 4;
+            mc.theWorld.sendQuittingDisconnectingPacket();
+            mc.loadWorld(null);
+            mc.displayGuiScreen(new GuiMainMenu());
+            return;
+        }
+        boolean menu = mc.currentScreen instanceof GuiMainMenu || (mc.currentScreen != null
+            && "lumien.custommainmenu.gui.GuiCustom".equals(mc.currentScreen.getClass().getName()));
+        if ((stage == 0 || stage == 4) && menu) {
+            stage = stage == 0 ? 1 : 5;
+            mc.launchIntegratedServer(WORLD, WORLD, new WorldSettings(12345, WorldSettings.GameType.SURVIVAL,
+                false,false,WorldType.FLAT).enableCommands());
+            return;
+        }
+        if (stage >= 6 && stage <= 16 && stage != 10 && stage != 11 && ++clientTicks > 240) {
+            write("FAIL client timed out at stage "+stage+" screen "+mc.currentScreen);
+            stage = 10;
+        }
+        if (stage == 6 && mc.thePlayer != null && mc.thePlayer.getHeldItem()!=null
+                && mc.theWorld.getTileEntity(towerX,towerY,towerZ) instanceof IGregTechTileEntity) {
+            mc.playerController.onPlayerRightClick(mc.thePlayer,mc.theWorld,mc.thePlayer.getHeldItem(),
+                towerX,towerY,towerZ,2,Vec3.createVectorHelper(towerX+.5,towerY+.5,towerZ));
+            stage=7; clientTicks=0;
+        } else if (stage == 7 && clientTicks > 10) {
+            useNativeCopy(mc);
+            stage = 12;
+            clientTicks = 0;
+        } else if (stage == 12 && Settings.channel(mc.thePlayer.getHeldItem(), "item_pipe") == 5
+                && Settings.channel(mc.thePlayer.getHeldItem(), "pipe") == 3
+                && Settings.channel(mc.thePlayer.getHeldItem(), Settings.GLASS) == 2) {
+            log("PASS native NEI C copy sends and synchronizes glass, pipe, item pipe and coil channels");
+            mc.playerController.sendUseItem(mc.thePlayer,mc.theWorld,mc.thePlayer.getHeldItem());
+            nextCapture(8);
+        } else if (stage == 8 && captured && mc.thePlayer.openContainer instanceof TerminalContainer
+                && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
+            require(button(mc.currentScreen, 12).width == 284, "300-pixel panel with eight-pixel margins");
+            require(button(mc.currentScreen, 10).height == 24 && button(mc.currentScreen, 11).height == 24,
+                "main item buttons leave room around a 16-pixel icon");
+            require(buttonIcon(button(mc.currentScreen, 10)) != null
+                && buttonIcon(button(mc.currentScreen, 11)) != null, "main settings show the current coil and glass");
+            clickButton(mc, 11);
+            nextCapture(13);
+        } else if (stage == 13 && captured) {
+            clickButton(mc, 41);
+            nextCapture(14);
+        } else if (stage == 14 && captured) {
+            require(buttonIcon(button(mc.currentScreen, 40)) != null, "glass model has an item thumbnail");
+            clickButton(mc, 40);
+            editedGlass = Settings.channel(mc.thePlayer.getHeldItem(), Settings.GLASS);
+            require(editedGlass > 0 && editedGlass != 2, "select specific glass in the second dropdown");
+            clickButton(mc, 12);
+            nextCapture(15);
+        } else if (stage == 15 && captured) {
+            clickOtherChannel(mc, "物品管道方块");
+            nextCapture(16);
+        } else if (stage == 16 && captured) {
+            require(button(mc.currentScreen, 42).height == 24
+                && button(mc.currentScreen, 43).yPosition - button(mc.currentScreen, 42).yPosition == 25
+                && button(mc.currentScreen, 48).visible && button(mc.currentScreen, 49) == null,
+                "nine 24-pixel selection buttons fit above the footer");
+            GuiButton lastRow = button(mc.currentScreen, 48);
+            GuiButton pageDown = button(mc.currentScreen, 15);
+            int panelTop = button(mc.currentScreen, 13).yPosition - 6;
+            require(pageDown.yPosition - lastRow.yPosition - lastRow.height == 6
+                && panelTop + 280 - pageDown.yPosition - pageDown.height == 12,
+                "pagination has clearance above and below");
+            require(buttonIcon(button(mc.currentScreen, 40)) == null, "machine default has no item thumbnail");
+            require(buttonIcon(button(mc.currentScreen, 42)).isItemEqual(new ItemStack(GregTechAPI.sBlockCasings11, 1, 1)),
+                "item pipe row resolves the actual block and metadata");
+            checkCompactOptions(mc);
+            clickButton(mc, 42);
+            require(Settings.channel(mc.thePlayer.getHeldItem(), "item_pipe") == 2, "select a different item-pipe tier");
+            checkFarmMenus(mc);
+            clickButton(mc, 13);
+            mc.playerController.sendEnchantPacket(mc.thePlayer.openContainer.windowId,1);
+            stage=9; clientTicks=0;
+        } else if (stage == 9 && mc.thePlayer.openContainer instanceof TerminalContainer
+                && new Settings(mc.thePlayer.getHeldItem()).coil == 2
+                && Settings.channel(mc.thePlayer.getHeldItem(), Settings.GLASS) == editedGlass
+                && Settings.channel(mc.thePlayer.getHeldItem(), "item_pipe") == 2
+                && Settings.channel(mc.thePlayer.getHeldItem(), "if_tier") == 2
+                && Settings.channel(mc.thePlayer.getHeldItem(), "if_upgrade") == 1
+                && Settings.channel(mc.thePlayer.getHeldItem(), "show_error") == 1) {
+            log("PASS grouped farm tier controls and hidden copied channels survive server synchronization");
+            mc.thePlayer.closeScreen();
+            require(NEIClientConfig.hasSMPCounterPart(), "NEI server handshake");
+            ItemStack prepared = ItemQuantityField.prepareStackWithQuantity(new ItemStack(AdvancedTerminal.ITEM), 1);
+            require(prepared != null && prepared.getItem() == AdvancedTerminal.ITEM, "NEI quantity conversion");
+            NEIClientUtils.giveStack(prepared, 1);
+            stage = 11;
+            clientTicks = 0;
+        } else if (stage == 11) {
+            if (++clientTicks > 160) {
+                write("FAIL NEI give packet did not yield a terminal");
+                stage = 10;
+                return;
+            }
+            int terminals = 0;
+            for (ItemStack stack : mc.thePlayer.inventory.mainInventory) {
+                if (stack != null && stack.getItem() == AdvancedTerminal.ITEM) terminals += stack.stackSize;
+            }
+            if (terminals < 2) return;
+            log("PASS NEI server-backed give and inventory synchronization");
+            log("PASS controller projection, real client settings screen, button and server response");
+            if (new File(directory, ".terminal-theme-validation").isFile()) {
+                selectTheme(mc);
+                mc.playerController.sendUseItem(mc.thePlayer, mc.theWorld, mc.thePlayer.getHeldItem());
+                nextCapture(18);
+            } else {
+                write("PASS");
+                stage=10;
+            }
+        } else if (stage == 18) {
+            if (captured) {
+                if (++themeIndex == THEME_PACKS.length) {
+                    log("PASS terminal rendered with vanilla, Modernity UI, Dark UI and Modernity item textures");
+                    write("PASS");
+                    stage = 10;
+                } else {
+                    selectTheme(mc);
+                    if (themeIndex == 2) {
+                        clickButton(mc, 13);
+                        clickButton(mc, 12);
+                        clickButton(mc, 15);
+                    } else if (themeIndex == 3) {
+                        clickButton(mc, 13);
+                        clickButton(mc, 10);
+                    }
+                    nextCapture(18);
+                }
+            } else if (mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen
+                && button(mc.currentScreen, 10) != null) {
+                clickButton(mc, 10);
+                clientTicks = 0;
+            } else if (++clientTicks > 240) {
+                write("FAIL theme screen did not open");
+                stage = 10;
+            }
+        } else if (stage==10 || stage==-1) {
+            mc.shutdown();
+        }
+    }
+    private void selectTheme(Minecraft mc) {
+        selectTheme(mc, themeIndex);
+    }
+
+    private void selectTheme(Minecraft mc, int index) {
+        ResourcePackRepository repository = mc.getResourcePackRepository();
+        String name = THEME_PACKS[index];
+        if (name.isEmpty()) {
+            repository.func_148527_a(Collections.emptyList());
+        } else {
+            ResourcePackRepository.Entry selected = null;
+            for (Object entry : repository.getRepositoryEntriesAll()) {
+                ResourcePackRepository.Entry pack = (ResourcePackRepository.Entry) entry;
+                if (name.equals(pack.getResourcePackName())) selected = pack;
+            }
+            require(selected != null, "loaded resource pack " + name);
+            repository.func_148527_a(Collections.singletonList(selected));
+        }
+        mc.refreshResources();
+    }
+    private void nextCapture(int value) {
+        captured = false;
+        clientTicks = 0;
+        stage = value;
+    }
+    private static void useNativeCopy(Minecraft mc) {
+        ItemStack profile = mc.thePlayer.getHeldItem().copy();
+        Settings.setChannel(profile, Settings.GLASS, 2);
+        Settings.setChannel(profile, Settings.COIL, 2);
+        Settings.setChannel(profile, "item_pipe", 5);
+        Settings.setChannel(profile, "pipe", 3);
+        Settings.setChannel(profile, "if_tier", 4);
+        Settings.setChannel(profile, "if_upgrade", 1);
+        Settings.setChannel(profile, "show_error", 1);
+        try {
+            Class.forName("blockrenderer6343.client.utils.BRUtil").getMethod("copyToHologram", ItemStack.class)
+                .invoke(null, profile);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("NEI C handler", e);
+        }
+    }
+    private static void click(Minecraft mc, int x, int y) {
+        GuiScreen screen = mc.currentScreen;
+        for (Method method : screen.getClass().getDeclaredMethods()) {
+            if (method.getReturnType() != void.class
+                || !Arrays.equals(method.getParameterTypes(), new Class<?>[]{int.class, int.class, int.class})) continue;
+            try {
+                method.setAccessible(true);
+                method.invoke(screen, x, y, 0);
+                return;
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("terminal GUI click", e);
+            }
+        }
+        throw new AssertionError("terminal GUI click method");
+    }
+
+    private static void clickButton(Minecraft mc, int id) {
+        GuiButton button = button(mc.currentScreen, id);
+        require(button != null && button.visible, "visible terminal button " + id);
+        if (fluidDialog(mc)) {
+            for (Method method : mc.currentScreen.getClass().getDeclaredMethods()) {
+                if (!Arrays.equals(method.getParameterTypes(), new Class<?>[]{GuiButton.class})) continue;
+                try {
+                    method.setAccessible(true);
+                    method.invoke(mc.currentScreen, button);
+                    return;
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError("dismantle dialog button", e);
+                }
+            }
+            throw new AssertionError("dismantle dialog action method");
+        }
+        click(mc, button.xPosition + button.width / 2, button.yPosition + button.height / 2);
+    }
+
+    private static void checkCompactOptions(Minecraft mc) {
+        GuiScreen screen = mc.currentScreen;
+        int width = screen.width;
+        int height = screen.height;
+        screen.setWorldAndResolution(mc, 320, 240);
+        try {
+            GuiButton first = button(screen, 40);
+            GuiButton ninth = button(screen, 48);
+            require(first.width == 199 && first.height == 17 && ninth.visible
+                && button(screen, 15).yPosition + button(screen, 15).height <= 218,
+                "nine rows and their controls fit in the scaled 210 by 196 panel above NEI");
+            clickButton(mc, 15);
+            require(buttonIcon(button(screen, 40)) != null, "compact page-down click reaches the next page");
+            clickButton(mc, 14);
+            require(buttonIcon(button(screen, 40)) == null, "compact page-up click returns to machine default");
+        } finally {
+            screen.setWorldAndResolution(mc, width, height);
+        }
+    }
+
+    private static GuiButton button(GuiScreen screen, int id) {
+        for (Object entry : screenButtons(screen)) {
+            if (entry instanceof GuiButton && ((GuiButton) entry).id == id) return (GuiButton) entry;
+        }
+        return null;
+    }
+
+    private static ItemStack buttonIcon(GuiButton button) {
+        try {
+            Field icon = button.getClass().getDeclaredField("icon");
+            icon.setAccessible(true);
+            return (ItemStack) icon.get(button);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("read button item thumbnail", e);
+        }
+    }
+
+    private static List<?> screenButtons(GuiScreen screen) {
+        for (Field field : GuiScreen.class.getDeclaredFields()) {
+            if (!List.class.isAssignableFrom(field.getType())) continue;
+            try {
+                field.setAccessible(true);
+                List<?> entries = (List<?>) field.get(screen);
+                if (entries != null && !entries.isEmpty() && entries.get(0) instanceof GuiButton) return entries;
+            } catch (IllegalAccessException e) {
+                throw new AssertionError("read terminal buttons", e);
+            }
+        }
+        throw new AssertionError("find terminal buttons");
+    }
+
+    private static void clickOtherChannel(Minecraft mc, String label) {
+        GuiScreen screen = mc.currentScreen;
+        while (true) {
+            for (Object entry : screenButtons(screen)) {
+                GuiButton row = (GuiButton) entry;
+                if (row.visible && row.displayString.startsWith(label)) {
+                    clickButton(mc, row.id);
+                    return;
+                }
+            }
+            GuiButton next = button(screen, 15);
+            if (next == null || !next.enabled) break;
+            clickButton(mc, next.id);
+        }
+        throw new AssertionError("missing channel dropdown option " + label);
+    }
+
+    private static void checkFarmMenus(Minecraft mc) {
+        ItemStack held = mc.thePlayer.getHeldItem();
+        require(Settings.channel(held, "if_tier") == 4, "read the farm tier copied from NEI");
+        checkFarmOptions(mc.currentScreen, "工业农场 · 生长加速  ·  IV", "工业农场 · 种植床  ·  IV",
+            "工业农场 · 辅助升级  ·  IV");
+        clickOtherChannel(mc, "工业农场 · 种植床");
+        require(optionCount(mc.currentScreen) == 13, "12 native seed bed tiers and a reset option");
+        clickButton(mc, 41);
+        require(Settings.channel(held, "if_tier") == 1, "MV seed bed writes the shared farm tier");
+        clickOtherChannel(mc, "工业农场 · 生长加速");
+        require(optionCount(mc.currentScreen) == 20, "12 growth tiers and seven overclocked tiers");
+        clickButton(mc, 42);
+        require(Settings.channel(held, "if_tier") == 2, "HV growth unit writes the shared farm tier");
+        clickOtherChannel(mc, "工业农场 · 辅助升级");
+        require(optionCount(mc.currentScreen) == 37, "12 tiers for each of the three support units");
+        clickButton(mc, 40);
+        require(Settings.channel(held, "if_tier") == 0, "reset clears the shared farm tier");
+        clickOtherChannel(mc, "工业农场 · 辅助升级");
+        clickButton(mc, 44);
+        require(Settings.channel(held, "if_tier") == 2, "HV support unit writes the shared farm tier");
+    }
+
+    private static void checkFarmOptions(GuiScreen screen, String... expected) {
+        List<?> options = screenOptions(screen);
+        int found = 0;
+        try {
+            for (Object option : options) {
+                Field field = option.getClass().getDeclaredField("label");
+                field.setAccessible(true);
+                String label = (String) field.get(option);
+                require(!label.matches("(?i)^(if tier|if upgrade|show error)(  ·  .*|)$"), "hidden raw channel " + label);
+                if (Arrays.asList(expected).contains(label)) found++;
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("read menu option labels", e);
+        }
+        require(found == expected.length, "three farm menu entries show the same copied tier");
+    }
+
+    private static int optionCount(GuiScreen screen) {
+        return screenOptions(screen).size();
+    }
+
+    private static List<?> screenOptions(GuiScreen screen) {
+        try {
+            Field field = screen.getClass().getDeclaredField("options");
+            field.setAccessible(true);
+            return (List<?>) field.get(screen);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("read menu options", e);
+        }
+    }
+    @SubscribeEvent
+    public void render(TickEvent.RenderTickEvent event) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 19 && fluidThemeIndex >= 0 && clientTicks > 8 && !captured
+            && event.phase == TickEvent.Phase.END && fluidDialog(mc)) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-1.5.2-fluid-" + THEME_NAMES[fluidThemeIndex] + ".png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            captured = true;
+        }
+        if ((stage == 8 || stage == 13 || stage == 14 || stage == 15 || stage == 16 || stage == 18)
+            && clientTicks > 8 && !captured && event.phase == TickEvent.Phase.END
+            && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
+            String screen = stage == 8 ? "main" : stage == 13 ? "glass-voltage" : stage == 14 ? "glass-model"
+                : stage == 15 ? "other" : "item-pipe";
+            String file = stage == 18 ? "terminal-1.4.4-theme-" + THEME_NAMES[themeIndex] : "terminal-1.4.4-" + screen;
+            ScreenShotHelper.saveScreenshot(directory, file + ".png", mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            captured = true;
+        }
+    }
+    @SubscribeEvent
+    public void player(TickEvent.PlayerTickEvent e) {
+        if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)
+            || (stage != 1 && stage != 5 && stage != 17 && stage != 20 && stage != 22)) return;
+        EntityPlayerMP p = (EntityPlayerMP)e.player;
+        if (!WORLD.equals(p.worldObj.getWorldInfo().getWorldName()) || ++ticks < 80) return;
+        ticks = 0;
+        try {
+            if (stage == 1) {
+                stage = 2;
+                exercise(p);
+                log("PASS builds, recipe, inventory and controller validation");
+                setupME(p);
+                stage = 17;
+            } else if (stage == 17) {
+                stage = 2;
+                exerciseME(p);
+                prepareFluidDismantle(p);
+            } else if (stage == 20) {
+                require(p.openContainer == p.inventoryContainer && !wetHatch.isInvalid()
+                    && p.worldObj.getBlock(towerX, towerY + 5, towerZ + 1) == GregTechAPI.sBlockCasings4,
+                    "canceling the real fluid dialog leaves the whole tower in place");
+                clientTicks = 0;
+                stage = 21;
+                use(p, towerX, towerY, towerZ, true);
+            } else if (stage == 22) {
+                finishFluidDismantle(p);
+                stage = 3;
+            } else {
+                stage = 6;
+                ItemStack restored = p.getHeldItem();
+                require(restored != null && restored.getItem() == AdvancedTerminal.ITEM, "restored terminal");
+                Settings s = new Settings(restored);
+                require(s.coil == 1 && s.repeat == 4 && s.shellOnly, "settings on world reload");
+                require(s.hasMELink && !s.useAE, "saved ME link and mode after world reload");
+                log("PASS world reload: Kanthal, 6 layers, skip hatches");
+                p.setPositionAndUpdate(towerX+0.5,towerY+1,towerZ-2);
+            }
+        } catch (Throwable problem) {
+            stage = -1;
+            problem.printStackTrace();
+            write("FAIL " + problem);
+        }
+    }
+
+    private static boolean fluidDialog(Minecraft mc) {
+        return mc.currentScreen != null && "DismantleConfirmScreen".equals(mc.currentScreen.getClass().getSimpleName());
+    }
+    private void setupME(EntityPlayerMP player) {
+        aeX = towerX + 10;
+        World world = player.worldObj;
+        clear(world, aeX, towerY, towerZ);
+        machine(player, aeX, towerY, towerZ, ItemList.Machine_Multi_BlastFurnace, ForgeDirection.NORTH);
+        Block drive = AEApi.instance().definitions().blocks().drive().maybeBlock().get();
+        Block power = AEApi.instance().definitions().blocks().energyCellCreative().maybeBlock().get();
+        world.setBlock(aeX + 2, towerY, towerZ, drive, 0, 3);
+        world.setBlock(aeX + 3, towerY, towerZ, power, 0, 3);
+        IInventory cells = (IInventory) world.getTileEntity(aeX + 2, towerY, towerZ);
+        cells.setInventorySlotContents(0, AEApi.instance().definitions().items().cell1k().maybeStack(1).get());
+    }
+
+    private void exerciseME(EntityPlayerMP player) {
+        World world = player.worldObj;
+        int y = towerY, z = towerZ;
+        TileEntity drive = world.getTileEntity(aeX + 2, y, z);
+        IGridNode node = ((IGridHost) drive).getGridNode(ForgeDirection.NORTH);
+        require(node != null && node.isActive(), "ME Drive running with a powered storage cell");
+        IStorageGrid storage = node.getGrid().getCache(IStorageGrid.class);
+        IMEMonitor<IAEItemStack> items = storage.getItemInventory();
+        PlayerSource actor = new PlayerSource(player, null);
+        Container container = new TerminalContainer(player);
+        int old = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV);
+        int next = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.HV);
+        ItemStack oldCoil = new ItemStack(GregTechAPI.sBlockCasings5, 1, old);
+        ItemStack newCoil = new ItemStack(GregTechAPI.sBlockCasings5, 1, next);
+        player.inventory.mainInventory[2] = new ItemStack(GregTechAPI.sBlockCasings5, 4, old);
+        require(container.enchantItem(player, 8), "toggle AE mode on");
+        use(player, aeX, y, z, true);
+        require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, old) == 0, "unbound mode does not consume backpack");
+        use(player, aeX + 2, y, z, true);
+        require(new Settings(player.getHeldItem()).hasMELink, "sneak-use binds the drive");
+
+        ItemStack casings = new ItemStack(GregTechAPI.sBlockCasings1, 16, 11);
+        fillME(items, actor, casings, 16);
+        fillME(items, actor, oldCoil, 16);
+        fillME(items, actor, newCoil, 15);
+        use(player, aeX, y, z, true);
+        require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, old) == 16
+            && stored(items, actor, oldCoil) == 0 && stored(items, actor, casings) == 0,
+            "ME mode builds all sixteen coils and consumes only ME materials");
+        require(player.inventory.mainInventory[2].stackSize == 4, "backpack stack intact after ME build");
+
+        require(container.enchantItem(player, 1) && container.enchantItem(player, 5), "select nichrome replacement");
+        use(player, aeX, y, z, true);
+        require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, next) == 15
+            && stored(items, actor, oldCoil) == 15 && stored(items, actor, newCoil) == 0, "partial ME swap conserves materials");
+        fillME(items, actor, newCoil, 1);
+        use(player, aeX, y, z, true);
+        use(player, aeX, y, z, true);
+        require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, next) == 16
+            && stored(items, actor, oldCoil) == 16 && stored(items, actor, newCoil) == 0, "ME swap resumes and returns old coils");
+        require(player.inventory.mainInventory[2].stackSize == 4, "backpack stack intact after ME swap");
+        require(container.enchantItem(player, 0) && container.enchantItem(player, 5)
+            && container.enchantItem(player, 8), "restore default modes, keep ME link");
+        exerciseDismantle(player, container, drive, items, actor, oldCoil, newCoil);
+        player.setSneaking(false);
+        log("PASS powered ME drive bind, unbound no-fallback, ME build, partial swap and refund");
+    }
+
+    private void exerciseDismantle(EntityPlayerMP player, Container container, TileEntity drive,
+        IMEMonitor<IAEItemStack> items, PlayerSource actor, ItemStack oldCoil, ItemStack newCoil) {
+        World world = player.worldObj;
+        int y = towerY, z = towerZ;
+        TileEntity furnace = world.getTileEntity(aeX, y, z);
+        machine(player, aeX, y, z + 1, ItemList.Hatch_Input_Bus_LV, ForgeDirection.NORTH);
+        IInventory bus = (IInventory) world.getTileEntity(aeX, y, z + 1);
+        ItemStack contents = new ItemStack(Items.stick, 3);
+        bus.setInventorySlotContents(0, contents.copy());
+        ItemStack busItem = ItemList.Hatch_Input_Bus_LV.get(1);
+        world.setBlock(aeX, y + 1, z + 1, Blocks.diamond_block);
+        require(container.enchantItem(player, 5) && container.enchantItem(player, 9), "select dismantle");
+        Settings dismantle = new Settings(player.getHeldItem());
+        require(dismantle.dismantle && !dismantle.replaceBlocks && !dismantle.useAE,
+            "dismantle and replacement are exclusive and can use the saved link");
+        IInventory driveInventory = (IInventory) drive;
+        ItemStack cell = driveInventory.getStackInSlot(0);
+        driveInventory.setInventorySlotContents(0, null);
+        ItemStack[] backpack = player.inventory.mainInventory.clone();
+        Arrays.fill(player.inventory.mainInventory, 1, backpack.length, new ItemStack(Items.stick, 64));
+        use(player, aeX, y, z, true);
+        require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, newCoil.getItemDamage()) == 16
+            && ItemStack.areItemStacksEqual(((IInventory) world.getTileEntity(aeX, y, z + 1)).getStackInSlot(0), contents),
+            "full backpack and ME without an accepting cell leave blocks and bus contents in place");
+        System.arraycopy(backpack, 0, player.inventory.mainInventory, 0, backpack.length);
+        driveInventory.setInventorySlotContents(0, cell);
+        use(player, aeX, y, z, true);
+        require(world.getTileEntity(aeX, y, z) == furnace && world.isAirBlock(aeX, y, z + 1)
+            && world.getBlock(aeX, y + 1, z + 1) == Blocks.diamond_block
+            && count(world, aeX, y, z, GregTechAPI.sBlockCasings5, newCoil.getItemDamage()) == 0,
+            "dismantle keeps controller and obstruction while removing coils and hatch");
+        require(stored(items, actor, newCoil) == 16 && stored(items, actor, oldCoil) == 16
+            && stored(items, actor, busItem) == 1 && stored(items, actor, contents) == 3,
+            "ME received every dismantled coil and the populated bus with its contents");
+        use(player, aeX, y, z, true);
+        require(stored(items, actor, newCoil) == 16 && stored(items, actor, contents) == 3
+            && player.inventory.mainInventory[2].stackSize == 4, "second dismantle cannot duplicate drops");
+
+        int fixtureZ = z - 12;
+        machine(player, aeX, y, fixtureZ, ItemList.Machine_Multi_BlastFurnace, ForgeDirection.NORTH);
+        TileEntity fixture = world.getTileEntity(aeX, y, fixtureZ);
+        driveInventory.setInventorySlotContents(0, null);
+        world.setBlock(aeX - 1, y + 1, fixtureZ + 1, GregTechAPI.sBlockCasings5, newCoil.getItemDamage(), 3);
+        use(player, aeX, y, fixtureZ, true);
+        require(world.isAirBlock(aeX - 1, y + 1, fixtureZ + 1)
+            && backpackCount(player, newCoil) == 1, "empty ME drive falls back to backpack");
+        System.arraycopy(backpack, 0, player.inventory.mainInventory, 0, backpack.length);
+        driveInventory.setInventorySlotContents(0, cell);
+
+        ItemStack unbound = new ItemStack(AdvancedTerminal.ITEM);
+        player.inventory.mainInventory[0] = unbound;
+        require(container.enchantItem(player, 9) && !new Settings(unbound).hasMELink, "new unbound terminal");
+        world.setBlock(aeX - 1, y + 1, fixtureZ + 1, GregTechAPI.sBlockCasings5, newCoil.getItemDamage(), 3);
+        use(player, aeX, y, fixtureZ, true);
+        require(world.getTileEntity(aeX, y, fixtureZ) == fixture && world.isAirBlock(aeX - 1, y + 1, fixtureZ + 1)
+            && backpackCount(player, newCoil) == 1 && stored(items, actor, newCoil) == 16,
+            "unbound dismantle returns blocks straight to backpack even near a working ME drive");
+        System.arraycopy(backpack, 0, player.inventory.mainInventory, 0, backpack.length);
+        log("PASS dismantle uses ME first, falls back to backpack, works unbound, and preserves blocks when both destinations are unavailable");
+
+        int megaY = y - 60;
+        machine(player, aeX, megaY, z, ItemList.MegaDistillationTower, ForgeDirection.NORTH);
+        TileEntity mega = world.getTileEntity(aeX, megaY, z);
+        IConstructable tower = (IConstructable) ((IGregTechTileEntity) mega).getMetaTileEntity();
+        tower.construct(new ItemStack(AdvancedTerminal.ITEM), false);
+        ItemStack frame = gregtech.api.util.GTOreDictUnificator.get(gregtech.api.enums.OrePrefixes.frameGt,
+            gregtech.api.enums.Materials.StainlessSteel, 1);
+        Block frameBlock = Block.getBlockFromItem(frame.getItem());
+        int frames = countVolume(world, aeX, megaY, z, 17, frameBlock, frame.getItemDamage());
+        require(frames > 0, "mega tower fixture includes real stainless steel frames");
+        long before = stored(items, actor, frame);
+        use(player, aeX, megaY, z, true);
+        require(world.getTileEntity(aeX, megaY, z) == mega
+            && countVolume(world, aeX, megaY, z, 17, frameBlock, frame.getItemDamage()) == 0
+            && stored(items, actor, frame) == before + frames, "mega tower removes and recovers its frame blocks");
+        log("PASS mega distillation tower recovers " + frames + " stainless steel frames");
+    }
+
+    private void prepareFluidDismantle(EntityPlayerMP player) {
+        World world = player.worldObj;
+        wetHatch = world.getTileEntity(towerX + 1, towerY, towerZ + 1);
+        require(((IFluidHandler) wetHatch).fill(ForgeDirection.EAST, new FluidStack(FluidRegistry.WATER, 1000), true)
+            == 1000, "fill the tower input hatch");
+        Container container = new TerminalContainer(player);
+        for (int i = 0; i < 3; i++) require(container.enchantItem(player, 2), "select shorter repeat");
+        player.setPositionAndUpdate(towerX + 0.5, towerY + 1, towerZ - 2);
+        captured = false;
+        clientTicks = 0;
+        stage = 19;
+        use(player, towerX, towerY, towerZ, true);
+        require(player.openContainer != player.inventoryContainer
+            && world.getTileEntity(towerX + 1, towerY, towerZ + 1) == wetHatch, "defer dismantle until confirmation");
+    }
+
+    private void finishFluidDismantle(EntityPlayerMP player) {
+        World world = player.worldObj;
+        TileEntity drive = world.getTileEntity(aeX + 2, towerY, towerZ);
+        IGridNode node = ((IGridHost) drive).getGridNode(ForgeDirection.NORTH);
+        IStorageGrid storage = node.getGrid().getCache(IStorageGrid.class);
+        IMEMonitor<IAEItemStack> items = storage.getItemInventory();
+        require(player.openContainer == player.inventoryContainer && wetHatch.isInvalid()
+            && world.getTileEntity(towerX, towerY, towerZ) instanceof IGregTechTileEntity
+            && world.isAirBlock(towerX, towerY + 5, towerZ + 1)
+            && stored(items, new PlayerSource(player, null), ItemList.Hatch_Output_LV.get(1)) == 5,
+            "confirming removes the fluid hatch and all real tower layers but leaves the controller");
+        Container container = new TerminalContainer(player);
+        for (int i = 0; i < 3; i++) require(container.enchantItem(player, 3), "restore repeat");
+        require(container.enchantItem(player, 9), "disable dismantle");
+        player.setSneaking(false);
+        log("PASS fluid confirmation dialog opened in the client, cancel preserved the tower, confirm dismantled its actual layers");
+    }
+
+    private static void fillME(IMEMonitor<IAEItemStack> items, PlayerSource actor, ItemStack stack, int amount) {
+        IAEItemStack input = AEApi.instance().storage().createItemStack(stack).setStackSize(amount);
+        require(items.injectItems(input, Actionable.MODULATE, actor) == null, "seed ME fixture");
+    }
+
+    private static long stored(IMEMonitor<IAEItemStack> items, PlayerSource actor, ItemStack stack) {
+        IAEItemStack request = AEApi.instance().storage().createItemStack(stack).setStackSize(1024);
+        IAEItemStack result = items.extractItems(request, Actionable.SIMULATE, actor);
+        return result == null ? 0 : result.getStackSize();
+    }
+    private void exercise(EntityPlayerMP p) {
+        World w = p.worldObj;
+        ItemStack terminal = new ItemStack(AdvancedTerminal.ITEM);
+        require(GameRegistry.findItem("gtnhterminal","advanced_terminal") == terminal.getItem(), "item registry");
+        checkRecipe(p);
+        Arrays.fill(p.inventory.mainInventory,null);
+        p.inventory.currentItem = 0;
+        p.inventory.mainInventory[0] = terminal;
+        p.capabilities.isCreativeMode = false;
+        Container container = new TerminalContainer(p);
+        for (int action : new int[]{1,3,3,3,4,4,5,5}) require(container.enchantItem(p,action),"settings action "+action);
+        Settings settings = new Settings(terminal);
+        require(settings.material()==HeatingCoilLevel.MV && settings.repeat==4 && settings.shellOnly,"settings saved");
+        checkAssemblyLength(terminal);
+        int x = (int)Math.floor(p.posX), z = (int)Math.floor(p.posZ), y = 140;
+        w.setBlock(x,y,z,Blocks.stone);
+        p.setPositionAndUpdate(x+0.5,y+1,z+0.5);
+        for (ForgeDirection facing : new ForgeDirection[]{ForgeDirection.NORTH,ForgeDirection.EAST}) {
+            x += 8;
+            // Repeatable inside this disposable world, including a rerun after a failed assertion.
+            clear(w,x,y,z);
+            machine(p,x,y,z,ItemList.Machine_Multi_BlastFurnace,facing);
+            IGregTechTileEntity gt = (IGregTechTileEntity)w.getTileEntity(x,y,z);
+            MTEElectricBlastFurnace furnace = (MTEElectricBlastFurnace)gt.getMetaTileEntity();
+            int cx=x-facing.offsetX, cz=z-facing.offsetZ;
+            machine(p,cx,y,cz,ItemList.Hatch_Energy_MV,ForgeDirection.DOWN);
+            TileEntity original = w.getTileEntity(cx,y,cz);
+            p.inventory.mainInventory[1]=new ItemStack(GregTechAPI.sBlockCasings1,32,11);
+            int meta=BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV);
+            p.inventory.mainInventory[2]=new ItemStack(GregTechAPI.sBlockCasings5,12,meta);
+            p.inventory.mainInventory[3]=ItemList.Hatch_Maintenance.get(1);
+            use(p,x,y,z,false);
+            use(p,x,y,z,true);
+            require(count(w,x,y,z,GregTechAPI.sBlockCasings5,meta)==12 && p.inventory.mainInventory[2]==null,"12 coils");
+            require(p.inventory.mainInventory[3]!=null && w.getTileEntity(cx,y,cz)==original,"hatch preservation");
+            p.inventory.mainInventory[2]=new ItemStack(GregTechAPI.sBlockCasings5,7,meta);
+            use(p,x,y,z,true);
+            use(p,x,y,z,true);
+            require(count(w,x,y,z,GregTechAPI.sBlockCasings5,meta)==16 && p.inventory.mainInventory[2].stackSize==3,"resume/idempotence");
+            machine(p,cx,y+3,cz,ItemList.Hatch_Muffler_LV,ForgeDirection.UP);
+            machine(p,cx+facing.offsetZ,y,cz-facing.offsetX,ItemList.Hatch_Input_Bus_LV,ForgeDirection.DOWN);
+            machine(p,cx-facing.offsetZ,y,cz+facing.offsetX,ItemList.Hatch_Output_Bus_LV,ForgeDirection.DOWN);
+            int mx=cx-facing.offsetX, mz=cz-facing.offsetZ;
+            machine(p,mx,y,mz,ItemList.Hatch_Maintenance,ForgeDirection.DOWN);
+            require(furnace.checkStructure(true,gt) && furnace.getCoilLevel()==HeatingCoilLevel.MV,"EBF formed "+facing);
+            log("PASS EBF "+facing+" forms, 12+4 coils, preinstalled hatch preserved");
+            int next = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.HV);
+            p.inventory.mainInventory[2] = new ItemStack(GregTechAPI.sBlockCasings5,7,next);
+            require(container.enchantItem(p,1) && container.enchantItem(p,5),"enable replacement");
+            use(p,x,y,z,true);
+            require(count(w,x,y,z,GregTechAPI.sBlockCasings5,next)==7,"partial replacement");
+            p.inventory.mainInventory[2] = new ItemStack(GregTechAPI.sBlockCasings5,10,next);
+            use(p,x,y,z,true);
+            use(p,x,y,z,true);
+            require(count(w,x,y,z,GregTechAPI.sBlockCasings5,next)==16
+                && p.inventory.mainInventory[2].stackSize==1,"replacement resumes without extra consumption");
+            int recovered = 0;
+            ItemStack oldCoil = new ItemStack(GregTechAPI.sBlockCasings5,1,meta);
+            for (int slot = 0; slot < p.inventory.mainInventory.length; slot++) {
+                ItemStack item = p.inventory.mainInventory[slot];
+                if (item != null && item.isItemEqual(oldCoil)) {
+                    recovered += item.stackSize;
+                    p.inventory.mainInventory[slot] = null;
+                }
+            }
+            require(recovered==16 && w.getTileEntity(cx,y,cz)==original && furnace.mMachine
+                && furnace.getCoilLevel()==HeatingCoilLevel.HV,"old coils refunded, hatch preserved, new coil tier active");
+            require(container.enchantItem(p,0) && container.enchantItem(p,5),"restore settings");
+            log("PASS EBF "+facing+" replaces 7+9 coils, returns all 16 and revalidates");
+        }
+        x += 9;
+        towerX=x; towerY=y; towerZ=z;
+        clear(w,x,y,z);
+        w.setBlock(x,y,z-2,Blocks.stone);
+        machine(p,x,y,z,ItemList.Distillation_Tower,ForgeDirection.NORTH);
+        machine(p,x,y,z+1,ItemList.Hatch_Energy_MV,ForgeDirection.DOWN);
+        machine(p,x-1,y,z+1,ItemList.Hatch_Maintenance,ForgeDirection.WEST);
+        machine(p,x+1,y,z+1,ItemList.Hatch_Input_LV,ForgeDirection.EAST);
+        for (int layer=1;layer<6;layer++) machine(p,x+1,y+layer,z+1,ItemList.Hatch_Output_LV,ForgeDirection.EAST);
+        p.inventory.mainInventory[1]=new ItemStack(GregTechAPI.sBlockCasings4,64,1);
+        use(p,x,y,z,false);
+        use(p,x,y,z,true);
+        IGregTechTileEntity gt=(IGregTechTileEntity)w.getTileEntity(x,y,z);
+        require(((MTEDistillationTower)gt.getMetaTileEntity()).checkStructure(true,gt),"6-storey distillation tower formed");
+        require(w.isAirBlock(x,y+6,z+1) && w.getBlock(x,y+5,z+1)==GregTechAPI.sBlockCasings4,"tower roof");
+        log("PASS six-layer tower forms with preinstalled per-layer output hatches");
+        checkChannelReplacement(p, x + 16, y, z);
+        checkPipeReplacement(p, x + 35, y, z);
+        checkPlasmaForgeReplacement(p, x + 12, y + 65, z);
+        p.setSneaking(false);
+    }
+
+    private static void checkChannelReplacement(EntityPlayerMP player, int x, int y, int z) {
+        World world = player.worldObj;
+        machine(player, x, y, z, ItemList.LargeThermalRefinery, ForgeDirection.NORTH);
+        ItemStack setup = new ItemStack(AdvancedTerminal.ITEM);
+        Settings.setChannel(setup, Settings.COIL, 1);
+        Settings.setChannel(setup, "solenoid", 4);
+        Settings.setChannel(setup, Settings.GLASS, 2);
+        ItemStack[] inventory = player.inventory.mainInventory.clone();
+        Arrays.fill(player.inventory.mainInventory, null);
+        player.inventory.mainInventory[player.inventory.currentItem] = setup;
+        player.capabilities.isCreativeMode = true;
+        Container container = new TerminalContainer(player);
+        require(container.enchantItem(player, 8), "enable AE without a binding");
+        use(player, x, y, z, true);
+        require(container.enchantItem(player, 8), "use backpack for replacement");
+        Block coils = GregTechAPI.sBlockCasings5;
+        Block solenoids = GregTechAPI.sSolenoidCoilCasings;
+        int oldCoil = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.LV);
+        int newCoil = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.HV);
+        ItemStack glass = new ItemStack(GlassTier.getGlassList().get(1).getLeft(), 1, GlassTier.getGlassList().get(1).getRight());
+        require(countNear(world, x, y, z, coils, oldCoil) == 16
+            && countNear(world, x, y, z, solenoids, 3) == 6, "centrifuge old channel tiers");
+
+        require(Arrays.stream(player.inventory.mainInventory).filter(stack -> stack != null).count() == 1,
+            "creative generic build uses no backpack or ME supplies");
+        Settings.setChannel(setup, Settings.COIL, 3);
+        Settings.setChannel(setup, "solenoid", 5);
+        player.inventory.mainInventory[5] = new ItemStack(coils, 15, newCoil);
+        player.inventory.mainInventory[6] = new ItemStack(solenoids, 6, 4);
+        player.inventory.mainInventory[7] = glass.copy();
+        require(container.enchantItem(player, 5), "enable structure replacement");
+        use(player, x, y, z, true);
+        require(countNear(world, x, y, z, coils, newCoil) == 15 && player.inventory.mainInventory[5] == null,
+            "creative replacement observes backpack shortage and consumes real supplies");
+        player.inventory.mainInventory[5] = new ItemStack(coils, 1, newCoil);
+        use(player, x, y, z, true);
+        require(countNear(world, x, y, z, coils, newCoil) == 16
+            && countNear(world, x, y, z, solenoids, 4) == 6, "one use swaps heating coils and solenoids");
+        require(countNear(world, x, y, z, Block.getBlockFromItem(glass.getItem()), glass.getItemDamage()) == 6
+            && player.inventory.mainInventory[7].isItemEqual(glass)
+            && player.inventory.mainInventory[7].stackSize == 1, "unchanged glass and glass inventory");
+        require(backpackCount(player, new ItemStack(coils, 1, oldCoil)) == 16
+            && backpackCount(player, new ItemStack(solenoids, 1, 3)) == 6
+            && player.inventory.mainInventory[5] == null && player.inventory.mainInventory[6] == null,
+            "creative replacement still consumes exact upgrades and refunds old materials to the backpack");
+        player.capabilities.isCreativeMode = false;
+        System.arraycopy(inventory, 0, player.inventory.mainInventory, 0, inventory.length);
+        log("PASS empty-inventory creative centrifuge build, partial backpack replacement and full refunds");
+    }
+
+    private static int backpackCount(EntityPlayerMP player, ItemStack item) {
+        return Arrays.stream(player.inventory.mainInventory).filter(stack -> stack != null && stack.isItemEqual(item))
+            .mapToInt(stack -> stack.stackSize).sum();
+    }
+
+    private static void checkPlasmaForgeReplacement(EntityPlayerMP player, int x, int y, int z) {
+        World world = player.worldObj;
+        machine(player, x, y, z, ItemList.Machine_Multi_PlasmaForge, ForgeDirection.NORTH);
+        IConstructable forge = (IConstructable) ((IGregTechTileEntity) world.getTileEntity(x, y, z)).getMetaTileEntity();
+        ItemStack terminal = new ItemStack(AdvancedTerminal.ITEM);
+        Settings.setChannel(terminal, Settings.COIL, 1);
+        forge.construct(terminal, false);
+        Block coils = GregTechAPI.sBlockCasings5;
+        int old = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.LV);
+        int next = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV);
+        require(countVolume(world, x, y, z, 35, coils, old) == 2112, "plasma forge has all 2112 original coils");
+        ItemStack[] backpack = player.inventory.mainInventory.clone();
+        Arrays.fill(player.inventory.mainInventory, null);
+        player.inventory.mainInventory[0] = terminal;
+        for (int i = 1; i <= 33; i++) {
+            ItemStack coil = new ItemStack(coils, 64, next);
+            if (i == 1) coil.setStackDisplayName("QA coil");
+            player.inventory.mainInventory[i] = coil;
+        }
+        Settings.setChannel(terminal, Settings.COIL, 2);
+        Container container = new TerminalContainer(player);
+        require(container.enchantItem(player, 5), "enable plasma forge replacement");
+        use(player, x, y, z, true);
+        require(countVolume(world, x, y, z, 35, coils, next) == 2112
+            && backpackCount(player, new ItemStack(coils, 1, old)) == 2112, "plasma forge swaps and refunds all 2112 coils");
+        System.arraycopy(backpack, 0, player.inventory.mainInventory, 0, backpack.length);
+        log("PASS plasma forge swaps and refunds all 2112 heating coils");
+    }
+
+    private static int countVolume(World world, int x, int y, int z, int radius, Block block, int meta) {
+        int count = 0;
+        for (int a = x - radius; a <= x + radius; a++) {
+            for (int b = y - 3; b <= Math.min(255, y + radius + 14); b++) {
+                for (int c = z - radius; c <= z + radius; c++) {
+                    if (world.blockExists(a, b, c) && world.getBlock(a, b, c) == block
+                        && world.getBlockMetadata(a, b, c) == meta) count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int countNear(World world, int x, int y, int z, Block block, int meta) {
+        int count = 0;
+        for (int a = x - 8; a <= x + 8; a++) {
+            for (int b = y - 8; b <= y + 8; b++) {
+                for (int c = z - 8; c <= z + 8; c++) {
+                    if (world.getBlock(a, b, c) == block && world.getBlockMetadata(a, b, c) == meta) count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static void checkPipeReplacement(EntityPlayerMP player, int x, int y, int z) {
+        World world = player.worldObj;
+        machine(player, x, y, z, ItemList.Machine_Multi_Autoclave, ForgeDirection.NORTH);
+        IGregTechTileEntity tile = (IGregTechTileEntity) world.getTileEntity(x, y, z);
+        IConstructable autoclave = (IConstructable) tile.getMetaTileEntity();
+        ItemStack setup = new ItemStack(AdvancedTerminal.ITEM);
+        Settings.setChannel(setup, "item_pipe", 7);
+        Settings.setChannel(setup, "pipe", 1);
+        Settings.setChannel(setup, Settings.GLASS, 2);
+        autoclave.construct(setup, false);
+        Block itemPipe = GregTechAPI.sBlockCasings11;
+        Block fluidPipe = GregTechAPI.sBlockCasings2;
+        require(countNear(world, x, y, z, itemPipe, 6) == 7, "autoclave item pipes at tier seven");
+
+        ItemStack saved = player.getHeldItem();
+        player.inventory.mainInventory[player.inventory.currentItem] = setup;
+        player.inventory.mainInventory[10] = new ItemStack(fluidPipe, 14, 13);
+        player.inventory.mainInventory[11] = new ItemStack(itemPipe, 7, 7);
+        Settings.setChannel(setup, "pipe", 2);
+        Container container = new TerminalContainer(player);
+        require(container.enchantItem(player, 5), "enable autoclave structure replacement");
+        use(player, x, y, z, true);
+        require(countNear(world, x, y, z, fluidPipe, 13) == 14 && countNear(world, x, y, z, itemPipe, 6) == 7
+            && player.inventory.mainInventory[11].stackSize == 7, "fluid pipe changes without touching set tier seven item pipes");
+
+        Block oldGlass = GlassTier.getGlassList().get(1).getLeft();
+        int glassIndex = 0;
+        while (GlassTier.getGlassList().get(glassIndex).getLeft() == oldGlass) glassIndex++;
+        Block newGlass = GlassTier.getGlassList().get(glassIndex).getLeft();
+        int glassMeta = GlassTier.getGlassList().get(glassIndex).getRight();
+        Settings.setChannel(setup, "item_pipe", 8);
+        Settings.setChannel(setup, Settings.GLASS, glassIndex + 1);
+        player.inventory.mainInventory[12] = new ItemStack(newGlass, 42, glassMeta);
+        use(player, x, y, z, true);
+        require(countNear(world, x, y, z, itemPipe, 7) == 7 && countNear(world, x, y, z, fluidPipe, 13) == 14,
+            "autoclave item pipes upgrade to tier eight while fluid pipes stay the same");
+        require(countNear(world, x, y, z, newGlass, glassMeta) == 42, "autoclave glass swaps to a different block");
+        player.inventory.mainInventory[player.inventory.currentItem] = saved;
+        log("PASS autoclave replaces pipe channels independently and swaps between glass block types");
+    }
+    private static void checkAssemblyLength(ItemStack held) {
+        try {
+            int id = ItemList.Machine_Multi_Assemblyline.get(1).getItemDamage();
+            IConstructable assemblyLine = (IConstructable) GregTechAPI.METATILEENTITIES[id];
+            Method trigger = Settings.class.getDeclaredMethod("trigger", ItemStack.class, IConstructable.class);
+            trigger.setAccessible(true);
+            ItemStack generated = (ItemStack) trigger.invoke(new Settings(held), held, assemblyLine);
+            require(Settings.channel(generated, Settings.LENGTH) == 8, "four repeat pieces set assembly line length");
+            ItemStack copied = held.copy();
+            Settings.setChannel(copied, Settings.LENGTH, 13);
+            generated = (ItemStack) trigger.invoke(new Settings(copied), copied, assemblyLine);
+            require(Settings.channel(generated, Settings.LENGTH) == 13, "copied assembly line length overrides repeats");
+            log("PASS assembly line length uses repeat pieces and retains explicit copied value");
+            IConstructable tank = (IConstructable) Arrays.stream(GregTechAPI.METATILEENTITIES)
+                .filter(machine -> machine != null && machine.getClass().getSimpleName().equals("MTEYottaFluidTank"))
+                .findFirst().orElseThrow(() -> new AssertionError("Yotta tank registry"));
+            generated = (ItemStack) trigger.invoke(new Settings(held), held, tank);
+            require(generated.stackSize == 4 && Settings.channel(generated, Settings.GLASS) == 1,
+                "Yotta tank consumes repeat pieces on the master channel without changing default glass");
+            log("PASS Yotta tank repeat count uses native master channel");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("check assembly line channel", e);
+        }
+    }
+    private void checkRecipe(EntityPlayerMP p) {
+        Container empty = new Container(){public boolean canInteractWith(net.minecraft.entity.player.EntityPlayer player){return true;}};
+        InventoryCrafting grid=new InventoryCrafting(empty,3,3);
+        String[] ingredients={"screwSteel","paneGlass","screwSteel","plateSteel","book","plateSteel","screwSteel","dustRedstone","screwSteel"};
+        for(int i=0;i<9;i++){
+            String key=ingredients[i];
+            grid.setInventorySlotContents(i,key.equals("book")?new ItemStack(Items.book):OreDictionary.getOres(key).get(0).copy());
+        }
+        ItemStack output=CraftingManager.getInstance().findMatchingRecipe(grid,p.worldObj);
+        require(output!=null && output.getItem()==AdvancedTerminal.ITEM,"crafting recipe");
+    }
+    private static void clear(World world,int x,int y,int z){
+        for(int i=-3;i<=3;i++)for(int j=0;j<8;j++)for(int k=-3;k<=3;k++)world.setBlockToAir(x+i,y+j,z+k);
+    }
+    private static void machine(EntityPlayerMP p,int x,int y,int z,IItemContainer item,ForgeDirection face) {
+        ItemStack stack=item.get(1);
+        p.worldObj.setBlockToAir(x,y,z);
+        require(((ItemBlock)stack.getItem()).placeBlockAt(stack,p,p.worldObj,x,y,z,1,.5f,.5f,.5f,stack.getItemDamage()),"place "+item);
+        ((IGregTechTileEntity)p.worldObj.getTileEntity(x,y,z)).setFrontFacing(face);
+    }
+    private static int count(World w,int x,int y,int z,Block block,int meta){
+        int n=0;
+        for(int i=-3;i<=3;i++)for(int j=0;j<4;j++)for(int k=-3;k<=3;k++)
+            if(w.getBlock(x+i,y+j,z+k)==block && w.getBlockMetadata(x+i,y+j,z+k)==meta)n++;
+        return n;
+    }
+    private static void use(EntityPlayerMP p,int x,int y,int z,boolean sneak){
+        p.setSneaking(sneak);
+        require(AdvancedTerminal.ITEM.onItemUseFirst(p.getHeldItem(),p,p.worldObj,x,y,z,2,.5f,.5f,.5f),"controller interaction");
+    }
+    private static void require(boolean ok,String what){if(!ok) throw new AssertionError(what);}
+    private static void log(String what){System.out.println("[TerminalValidation] "+what);}
+    private void write(String result){
+        log(result);
+        try {Files.write(new File(directory,"terminal-validation-result.txt").toPath(),Arrays.asList(result),StandardCharsets.UTF_8);}
+        catch(Exception e){throw new RuntimeException(e);}
+    }
+}
