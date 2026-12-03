@@ -5,9 +5,12 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.networking.IGridHost;
@@ -16,6 +19,8 @@ import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.storage.IMEMonitor;
 import appeng.api.storage.data.IAEItemStack;
+import com.gtnewhorizon.structurelib.ConfigurationHandler;
+import com.gtnewhorizon.structurelib.alignment.constructable.ConstructableUtility;
 import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.Mod;
@@ -68,7 +73,8 @@ import net.minecraftforge.oredict.OreDictionary;
 /** Optional test mod. Only runs in a marked isolated client and its own named flat world. */
 @Mod(modid="terminalvalidation", name="Terminal validation", version="1", dependencies="required-after:gtnhterminal")
 public class TerminalValidation {
-    private static final String WORLD = System.getProperty("terminal.validation.world", "Terminal-validation");
+    private final String runId = UUID.randomUUID().toString();
+    private Path testSave;
     private volatile int stage;
     private boolean captured;
     private volatile int editedGlass;
@@ -118,8 +124,23 @@ public class TerminalValidation {
         boolean menu = mc.currentScreen instanceof GuiMainMenu || (mc.currentScreen != null
             && "lumien.custommainmenu.gui.GuiCustom".equals(mc.currentScreen.getClass().getName()));
         if ((stage == 0 || stage == 4) && menu) {
+            try {
+                if (stage == 0) {
+                    String prefix = System.getProperty("terminal.validation.world", "Terminal-validation");
+                    if (!prefix.matches("[A-Za-z0-9_-]{1,80}")) throw new IllegalArgumentException("invalid QA save prefix");
+                    Path saves = Files.createDirectories(directory.toPath().resolve("saves"));
+                    testSave = Files.createTempDirectory(saves, prefix + "-").toRealPath();
+                    Files.write(testSave.resolve(".terminal-validation-owner"), runId.getBytes(StandardCharsets.UTF_8));
+                }
+                require(ownsSave(testSave), "QA save ownership");
+            } catch (Exception | AssertionError problem) {
+                write("FAIL cannot prepare isolated QA save: " + problem);
+                stage = -1;
+                return;
+            }
             stage = stage == 0 ? 1 : 5;
-            mc.launchIntegratedServer(WORLD, WORLD, new WorldSettings(12345, WorldSettings.GameType.SURVIVAL,
+            String world = testSave.getFileName().toString();
+            mc.launchIntegratedServer(world, world, new WorldSettings(12345, WorldSettings.GameType.SURVIVAL,
                 false,false,WorldType.FLAT).enableCommands());
             return;
         }
@@ -471,9 +492,11 @@ public class TerminalValidation {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)
             || (stage != 1 && stage != 5 && stage != 17 && stage != 20 && stage != 22)) return;
         EntityPlayerMP p = (EntityPlayerMP)e.player;
-        if (!WORLD.equals(p.worldObj.getWorldInfo().getWorldName()) || ++ticks < 80) return;
+        if (testSave == null || !testSave.getFileName().toString().equals(p.worldObj.getWorldInfo().getWorldName())
+            || ++ticks < 80) return;
         ticks = 0;
         try {
+            require(ownsSave(p.worldObj.getSaveHandler().getWorldDirectory().toPath()), "active QA save ownership");
             if (stage == 1) {
                 stage = 2;
                 exercise(p);
@@ -509,6 +532,11 @@ public class TerminalValidation {
             problem.printStackTrace();
             write("FAIL " + problem);
         }
+    }
+
+    private boolean ownsSave(Path path) throws java.io.IOException {
+        return Files.isSameFile(path, testSave) && runId.equals(
+            new String(Files.readAllBytes(path.resolve(".terminal-validation-owner")), StandardCharsets.UTF_8));
     }
 
     private static boolean fluidDialog(Minecraft mc) {
@@ -552,6 +580,7 @@ public class TerminalValidation {
         fillME(items, actor, casings, 16);
         fillME(items, actor, oldCoil, 16);
         fillME(items, actor, newCoil, 15);
+        use(player, aeX, y, z, true);
         use(player, aeX, y, z, true);
         require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, old) == 16
             && stored(items, actor, oldCoil) == 0 && stored(items, actor, casings) == 0,
@@ -645,12 +674,55 @@ public class TerminalValidation {
         Block frameBlock = Block.getBlockFromItem(frame.getItem());
         int frames = countVolume(world, aeX, megaY, z, 17, frameBlock, frame.getItemDamage());
         require(frames > 0, "mega tower fixture includes real stainless steel frames");
+        checkCoveredFrameRollback(player, driveInventory, aeX, megaY, z, frameBlock);
         long before = stored(items, actor, frame);
         use(player, aeX, megaY, z, true);
         require(world.getTileEntity(aeX, megaY, z) == mega
             && countVolume(world, aeX, megaY, z, 17, frameBlock, frame.getItemDamage()) == 0
             && stored(items, actor, frame) == before + frames, "mega tower removes and recovers its frame blocks");
         log("PASS mega distillation tower recovers " + frames + " stainless steel frames");
+    }
+
+    private static void checkCoveredFrameRollback(EntityPlayerMP player, IInventory drive, int x, int y, int z,
+        Block block) {
+        World world = player.worldObj;
+        for (int fx = x - 12; fx <= x + 12; fx++) {
+            for (int fy = y; fy <= y + 35; fy++) {
+                for (int fz = z - 12; fz <= z + 12; fz++) {
+                    if (world.getBlock(fx, fy, fz) != block) continue;
+                    ForgeDirection side = ForgeDirection.UP;
+                    ItemStack cover = ItemList.Plank_Oak.get(1);
+                    TileEntity covered = ((gregtech.common.blocks.BlockFrameBox) block)
+                        .spawnFrameEntity(world, player, fx, fy, fz);
+                    gregtech.api.interfaces.tileentity.ICoverable coverable =
+                        (gregtech.api.interfaces.tileentity.ICoverable) covered;
+                    coverable.attachCover(gregtech.api.covers.CoverRegistry.buildCover(cover, side, coverable));
+                    require(coverable.hasCoverAtSide(side), "covered frame fixture");
+                    net.minecraft.util.AxisAlignedBB nearby = net.minecraft.util.AxisAlignedBB.getBoundingBox(
+                        fx - 1, fy - 1, fz - 1, fx + 2, fy + 3, fz + 2);
+                    int before = world.getEntitiesWithinAABB(net.minecraft.entity.item.EntityItem.class, nearby).size();
+                    ItemStack storageCell = drive.getStackInSlot(0);
+                    ItemStack[] backpack = player.inventory.mainInventory.clone();
+                    try {
+                        drive.setInventorySlotContents(0, null);
+                        Arrays.fill(player.inventory.mainInventory, 1, backpack.length, new ItemStack(Items.stick, 64));
+                        use(player, x, y, z, true);
+                        TileEntity restored = world.getTileEntity(fx, fy, fz);
+                        require(world.getBlock(fx, fy, fz) == block
+                            && restored instanceof gregtech.api.interfaces.tileentity.ICoverable
+                            && ((gregtech.api.interfaces.tileentity.ICoverable) restored).hasCoverAtSide(side)
+                            && world.getEntitiesWithinAABB(net.minecraft.entity.item.EntityItem.class, nearby).size() == before,
+                            "failed frame recovery restores the cover and captures adjacent drop");
+                    } finally {
+                        drive.setInventorySlotContents(0, storageCell);
+                        System.arraycopy(backpack, 0, player.inventory.mainInventory, 0, backpack.length);
+                    }
+                    log("PASS covered frame rollback leaves no adjacent drops");
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("missing frame position in mega tower fixture");
     }
 
     private void prepareFluidDismantle(EntityPlayerMP player) {
@@ -730,6 +802,7 @@ public class TerminalValidation {
             p.inventory.mainInventory[3]=ItemList.Hatch_Maintenance.get(1);
             use(p,x,y,z,false);
             use(p,x,y,z,true);
+            use(p,x,y,z,true);
             require(count(w,x,y,z,GregTechAPI.sBlockCasings5,meta)==12 && p.inventory.mainInventory[2]==null,"12 coils");
             require(p.inventory.mainInventory[3]!=null && w.getTileEntity(cx,y,cz)==original,"hatch preservation");
             p.inventory.mainInventory[2]=new ItemStack(GregTechAPI.sBlockCasings5,7,meta);
@@ -779,6 +852,16 @@ public class TerminalValidation {
         p.inventory.mainInventory[1]=new ItemStack(GregTechAPI.sBlockCasings4,64,1);
         use(p,x,y,z,false);
         use(p,x,y,z,true);
+        int budget = ConfigurationHandler.INSTANCE.getAutoPlaceBudget();
+        int first = 64 - p.inventory.mainInventory[1].stackSize;
+        require(first == Math.min(41, budget), "tower follows configured placement budget");
+        if (ConfigurationHandler.INSTANCE.getAutoPlaceInterval() > 0 && first < 41) {
+            recordLastUse(p, System.currentTimeMillis());
+            useImmediately(p, x, y, z, true);
+            require(64 - p.inventory.mainInventory[1].stackSize == first, "tower respects native StructureLib cooldown");
+        }
+        for (int remaining = 41 - first; remaining > 0; remaining -= budget) use(p, x, y, z, true);
+        log("PASS tower honors native StructureLib budget and cooldown");
         IGregTechTileEntity gt=(IGregTechTileEntity)w.getTileEntity(x,y,z);
         require(((MTEDistillationTower)gt.getMetaTileEntity()).checkStructure(true,gt),"6-storey distillation tower formed");
         require(w.isAirBlock(x,y+6,z+1) && w.getBlock(x,y+5,z+1)==GregTechAPI.sBlockCasings4,"tower roof");
@@ -786,7 +869,22 @@ public class TerminalValidation {
         checkChannelReplacement(p, x + 16, y, z);
         checkPipeReplacement(p, x + 35, y, z);
         checkPlasmaForgeReplacement(p, x + 12, y + 65, z);
+        checkUnloadedTraversal(p, y);
         p.setSneaking(false);
+    }
+
+    private static void checkUnloadedTraversal(EntityPlayerMP player, int y) {
+        World world = player.worldObj;
+        int x = 40014, z = 40014;
+        ((net.minecraft.world.WorldServer) world).theChunkProviderServer.loadChunk(x >> 4, z >> 4);
+        machine(player, x, y, z, ItemList.MegaDistillationTower, ForgeDirection.NORTH);
+        require(!world.blockExists(x + 3, y, z), "unloaded neighbor chunk fixture");
+        player.capabilities.isCreativeMode = true;
+        use(player, x, y, z, true);
+        player.capabilities.isCreativeMode = false;
+        require(world.isAirBlock(x - 1, y, z) && !world.blockExists(x + 3, y, z),
+            "creative construction rejects the entire partial scan without loading the neighbor");
+        log("PASS partial structure scan rejects construction across an unloaded chunk");
     }
 
     private static void checkChannelReplacement(EntityPlayerMP player, int x, int y, int z) {
@@ -989,6 +1087,20 @@ public class TerminalValidation {
         return n;
     }
     private static void use(EntityPlayerMP p,int x,int y,int z,boolean sneak){
+        recordLastUse(p, 0);
+        useImmediately(p, x, y, z, sneak);
+    }
+    @SuppressWarnings("unchecked")
+    private static void recordLastUse(EntityPlayerMP player, long value) {
+        try {
+            Field field = ConstructableUtility.class.getDeclaredField("lastUse");
+            field.setAccessible(true);
+            ((Map<EntityPlayerMP, Long>) field.get(null)).put(player, value);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError("StructureLib cooldown fixture", exception);
+        }
+    }
+    private static void useImmediately(EntityPlayerMP p,int x,int y,int z,boolean sneak){
         p.setSneaking(sneak);
         require(AdvancedTerminal.ITEM.onItemUseFirst(p.getHeldItem(),p,p.worldObj,x,y,z,2,.5f,.5f,.5f),"controller interaction");
     }

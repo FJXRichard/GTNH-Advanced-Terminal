@@ -53,7 +53,12 @@ public final class StructureReplacement {
             if (entry.getValue() > 0 && !Settings.COIL.equals(key) && !Settings.HEIGHT.equals(key)
                 && !Settings.LENGTH.equals(key) && !Settings.HATCH.equals(key)) plan.loadVariants(key);
         });
-        if (!StructureTraversal.scan(target, plan.world, trigger, plan::planSwap)) return false;
+        StructureTraversal.Result result = StructureTraversal.scan(target, plan.world, trigger, plan::planSwap);
+        if (result == StructureTraversal.Result.UNLOADED) {
+            TerminalItem.say(actor, "structureUnloaded");
+            return true;
+        }
+        if (result != StructureTraversal.Result.COMPLETE) return false;
         plan.execute(actor, me);
         return true;
     }

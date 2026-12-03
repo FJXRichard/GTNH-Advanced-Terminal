@@ -21,13 +21,17 @@ final class CreativeStructureBuild {
         ItemStack trigger, boolean shellOnly) {
         World world = controller.getWorldObj();
         Map<ChunkCoordinates, BooleanSupplier> placements = new LinkedHashMap<>();
-        boolean supported = StructureTraversal.scan(target, world, trigger, (machine, element, settings, x, y, z) -> {
+        StructureTraversal.Result result = StructureTraversal.scan(target, world, trigger, (machine, element, settings, x, y, z) -> {
             if (x == controller.xCoord && y == controller.yCoord && z == controller.zCoord) return;
             if (!world.blockExists(x, y, z)) return;
             placements.putIfAbsent(new ChunkCoordinates(x, y, z),
                 () -> element.placeBlock(machine, world, x, y, z, settings));
         });
-        if (!supported) return false;
+        if (result == StructureTraversal.Result.UNLOADED) {
+            TerminalItem.say(actor, "structureUnloaded");
+            return true;
+        }
+        if (result != StructureTraversal.Result.COMPLETE) return false;
         int placed = 0;
         for (Map.Entry<ChunkCoordinates, BooleanSupplier> entry : placements.entrySet()) {
             ChunkCoordinates pos = entry.getKey();

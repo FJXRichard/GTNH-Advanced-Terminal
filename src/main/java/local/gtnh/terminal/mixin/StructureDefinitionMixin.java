@@ -3,6 +3,7 @@ package local.gtnh.terminal.mixin;
 import com.gtnewhorizon.structurelib.alignment.enumerable.ExtendedFacing;
 import com.gtnewhorizon.structurelib.structure.IStructureDefinition;
 import com.gtnewhorizon.structurelib.structure.IStructureElement;
+import com.gtnewhorizon.structurelib.structure.IStructureWalker;
 import local.gtnh.terminal.StructureTraversal;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
@@ -24,8 +25,8 @@ public interface StructureDefinitionMixin {
         boolean hintsOnly, Boolean checkMode, CallbackInfoReturnable<Boolean> result) {
         if (checkMode == null && StructureTraversal.isScanning(machine, world)) {
             result.setReturnValue(StructureUtilityAccessor.visit(elements, world, facing, x, y, z, a, b, c,
-                (element, w, px, py, pz, pa, pb, pc) ->
-                    StructureTraversal.visit(machine, element, trigger, px, py, pz), "gtnhterminal"));
+                IStructureWalker.ignoreBlockUnloaded((element, w, px, py, pz, pa, pb, pc) ->
+                    StructureTraversal.visit(machine, element, trigger, px, py, pz)), "gtnhterminal"));
         }
     }
 }

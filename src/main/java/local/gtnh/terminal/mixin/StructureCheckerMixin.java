@@ -22,4 +22,12 @@ public abstract class StructureCheckerMixin<T> {
         int a, int b, int c, CallbackInfoReturnable<Boolean> result) {
         if (result.getReturnValue()) StructureDismantle.checked(instance, element, world, x, y, z);
     }
+
+    @Inject(target = @Desc(value = "blockNotLoaded", ret = boolean.class,
+        args = {IStructureElement.class, World.class, int.class, int.class, int.class, int.class, int.class, int.class}),
+        at = @At("HEAD"))
+    private void captureUnloadedBlock(IStructureElement<T> element, World world, int x, int y, int z,
+        int a, int b, int c, CallbackInfoReturnable<Boolean> result) {
+        StructureDismantle.checkedUnloaded(instance, world);
+    }
 }

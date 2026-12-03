@@ -113,9 +113,10 @@ final class ShellPlan {
         }
         TerminalItem.say(actor, me == null ? "bill" : "aeBill", example.func_151000_E(), needed, have, Math.max(0, needed-have));
     }
-    void build(IItemSource inventory) {
+    void build(IItemSource inventory, int budget) {
         int placed = 0;
         for (Cell cell : cells) {
+            if (placed >= budget) break;
             ItemStack example = new ItemStack(cell.block,1,cell.meta);
             if (!world.canMineBlock(actor,cell.x,cell.y,cell.z) || !actor.canPlayerEdit(cell.x,cell.y,cell.z,1,example)) {
                 blocked++;
@@ -128,7 +129,8 @@ final class ShellPlan {
                     == PlaceResult.ACCEPT && world.getBlock(cell.x,cell.y,cell.z) == cell.block) placed++;
         }
         if (placed == cells.size() && blocked == 0 && unloaded == 0) {
-            TerminalItem.say(actor, "constructionDone", placed);
+            TerminalItem.say(actor, manual == 0 ? "constructionDone" : "shellNeedsMuffler", placed);
+            return;
         } else {
             TerminalItem.say(actor, "shellPlaced", placed, cells.size() - placed);
         }

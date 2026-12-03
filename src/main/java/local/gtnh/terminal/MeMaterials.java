@@ -31,12 +31,10 @@ final class MeMaterials implements IItemSource {
 
     private final IMEMonitor<IAEItemStack> items;
     private final PlayerSource source;
-    private final boolean canExtract;
 
-    private MeMaterials(IMEMonitor<IAEItemStack> items, EntityPlayerMP player, boolean canExtract) {
+    private MeMaterials(IMEMonitor<IAEItemStack> items, EntityPlayerMP player) {
         this.items = items;
         source = new PlayerSource(player, null);
-        this.canExtract = canExtract;
     }
 
     static void bind(ItemStack terminal, EntityPlayerMP player, TileEntity tile, int side) {
@@ -106,7 +104,7 @@ final class MeMaterials implements IItemSource {
             if (access != Access.RECOVER) TerminalItem.say(player, "aeOffline");
             return null;
         }
-        return new MeMaterials(items, player, extract);
+        return new MeMaterials(items, player);
     }
 
     @Override
@@ -162,14 +160,11 @@ final class MeMaterials implements IItemSource {
         return false;
     }
 
-    ItemStack deposit(ItemStack stack, boolean simulate) {
-        IAEItemStack remainder = insert(stack, simulate);
+    ItemStack deposit(ItemStack stack) {
+        IAEItemStack remainder = insert(stack, false);
         return remainder == null ? null : remainder.getItemStack();
     }
 
-    int undoDeposit(ItemStack stack) {
-        return canExtract ? extract(stack, stack.stackSize, false) : 0;
-    }
 
     private IAEItemStack insert(ItemStack stack, boolean simulate) {
         return items.injectItems(AEApi.instance().storage().createItemStack(stack), action(simulate), source);

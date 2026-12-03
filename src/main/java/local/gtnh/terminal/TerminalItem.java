@@ -15,6 +15,7 @@ import com.gtnewhorizon.structurelib.util.InventoryUtility;
 import gregtech.api.GregTechAPI;
 import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
 import gregtech.api.metatileentity.implementations.MTEHatch;
+import local.gtnh.terminal.mixin.ConstructableCooldownAccessor;
 import net.minecraft.creativetab.CreativeTabs;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -104,6 +105,19 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             return true;
         }
+        boolean creative = actor.capabilities.isCreativeMode;
+        int budget = ConfigurationHandler.INSTANCE.getAutoPlaceBudget();
+        if (player.isSneaking() && !creative
+            && (target instanceof ISurvivalConstructable || (settings.shellOnly && ShellPlan.supports(target)))) {
+            long elapsed = System.currentTimeMillis() - ConstructableCooldownAccessor.terminalLastUse(actor);
+            int interval = ConfigurationHandler.INSTANCE.getAutoPlaceInterval();
+            if (elapsed < interval) {
+                actor.addChatMessage(new ChatComponentTranslation("item.structurelib.constructableTrigger.too_fast",
+                    interval - elapsed));
+                return true;
+            }
+            ConstructableCooldownAccessor.terminalRecordUse(actor);
+        }
         if (ShellPlan.supports(target)) {
             ShellPlan plan = new ShellPlan(actor, tile, settings);
             plan.scan(target, trigger);
@@ -113,7 +127,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             if (settings.shellOnly) {
                 try {
-                    plan.build(me == null ? backpack(actor) : me);
+                    plan.build(me == null ? backpack(actor) : me, creative ? Integer.MAX_VALUE : budget);
                 } finally {
                     if (me == null && !actor.capabilities.isCreativeMode) syncConstructionInventory(actor);
                 }
@@ -137,7 +151,6 @@ public final class TerminalItem extends ItemConstructableTrigger {
         IItemSource source = settings.shellOnly
             ? (filter, simulate, count) -> inventory.take(s -> !isHatch(s) && filter.test(s), simulate, count)
             : inventory;
-        int budget = Math.max(1, ConfigurationHandler.INSTANCE.getAutoPlaceBudget());
         int placed;
         try {
             placed = ((ISurvivalConstructable) target).survivalConstruct(trigger, budget,
@@ -147,7 +160,8 @@ public final class TerminalItem extends ItemConstructableTrigger {
         }
         if (placed > 0) say(actor, ConstructionStatus.complete(target, tile, trigger, actor, settings.shellOnly)
             ? "constructionDone" : "nativePlaced", placed);
-        else say(actor, placed == -1 ? "nativeDone" : placed == -2 ? "previewOnly" : "nativePending");
+        else say(actor, placed == -1 && ConstructionStatus.complete(target, tile, trigger, actor, settings.shellOnly)
+            ? "nativeDone" : placed == -2 ? "previewOnly" : "nativePending");
         return true;
     }
     private static void syncConstructionInventory(EntityPlayerMP actor) {

@@ -17,7 +17,7 @@
 
 AE 模式在生存中从绑定的 ME 网络提取搭建材料，替换下来的方块存回同一网络。搭建需要提取权限，替换还需要存入权限。绑定点需要在当前维度且所在区块已加载，ME 网络需要供电。可潜行右键另一个节点换绑。关闭 AE 模式后使用物品栏。
 
-一键拆除会保留控制器。回收物优先存入已绑定的 ME 网络，其次存入物品栏。两处都放不下的方块会留在原处。仓室内有流体时，确认拆除后才开始操作。
+一键拆除会保留控制器。回收物优先存入已绑定的 ME 网络，其次存入物品栏。回收多个物品时，请在物品栏留出兜底空间，以便 ME 无法一次收齐时完整回收。仓室内有流体时，确认拆除后才开始操作。
 
 默认开启无仓室模式。电力高炉和蒸馏塔会保留已放好的仓室，其余允许外壳的空位可铺满外壳。也可以先摆好仓室再搭主体。电力高炉顶面中央须安装消声仓。普通蒸馏塔的 1 个重复片对应总高 3 层，4 个对应总高 6 层。
 
@@ -37,9 +37,9 @@ AE 模式在生存中从绑定的 ME 网络提取搭建材料，替换下来的�
 
 ## 构建
 
-用 JDK 25 运行 Gradle，并准备 JDK 8 和 JDK 17 工具链。在此目录执行 `gradlew.bat reobfJar`。成品为 `build/libs/gtnh-advanced-terminal-1.5.3.jar`。结构扫描使用 GTNH 自带的 UniMixins。升级时移出旧 JAR，单人游戏放入实例的 `mods`，联机时客户端和服务端均需更新。
+用 JDK 25 运行 Gradle，并准备 JDK 8 和 JDK 17 工具链。在此目录执行 `gradlew.bat reobfJar`。成品为 `build/libs/gtnh-advanced-terminal-1.5.4.jar`。结构扫描使用 GTNH 自带的 UniMixins。升级时移出旧 JAR，单人游戏放入实例的 `mods`，联机时客户端和服务端均需更新。
 
-`src/qa` 下的游戏内验收模组可通过 `gradlew.bat -PterminalQa reobfJar` 单独构建。仅在专用测试实例中同时安装正式包和 QA 包，并创建 `.minecraft/.terminal-validation` 标记。测试会进入名为 `Terminal-validation` 的平坦测试世界，搭建机器、重进存档、打开界面，并在实例目录写入验收结果。
+`src/qa` 下的游戏内验收模组可通过 `gradlew.bat -PterminalQa reobfJar` 单独构建。仅在专用测试实例中同时安装正式包和 QA 包，并创建 `.minecraft/.terminal-validation` 标记。每次运行会创建独立的 `Terminal-validation-*` 平坦测试世界，并在实例目录写入验收结果。
 
 ## 许可证
 

@@ -13,6 +13,9 @@ public final class StructureTraversal {
     private final World world;
     private final Visitor visitor;
     private boolean visited;
+    private boolean unloaded;
+
+    public enum Result { COMPLETE, UNLOADED, UNSUPPORTED }
 
     private StructureTraversal(IConstructable target, World world, Visitor visitor) {
         this.target = target;
@@ -20,16 +23,17 @@ public final class StructureTraversal {
         this.visitor = visitor;
     }
 
-    static boolean scan(IConstructable target, World world, ItemStack trigger, Visitor visitor) {
-        if (ACTIVE.get() != null) return false;
+    static Result scan(IConstructable target, World world, ItemStack trigger, Visitor visitor) {
+        if (ACTIVE.get() != null) return Result.UNSUPPORTED;
         StructureTraversal traversal = new StructureTraversal(target, world, visitor);
         ACTIVE.set(traversal);
         try {
             target.construct(trigger, true);
-            return traversal.visited;
+            if (traversal.unloaded) return Result.UNLOADED;
+            return traversal.visited ? Result.COMPLETE : Result.UNSUPPORTED;
         } catch (RuntimeException exception) {
             LogManager.getLogger(AdvancedTerminal.ID).warn("Could not read terminal structure", exception);
-            return false;
+            return Result.UNSUPPORTED;
         } finally {
             ACTIVE.remove();
         }
@@ -44,7 +48,12 @@ public final class StructureTraversal {
 
     @SuppressWarnings("unchecked")
     public static <T> boolean visit(T machine, IStructureElement<T> element, ItemStack trigger, int x, int y, int z) {
-        ACTIVE.get().visitor.visit(machine, (IStructureElement<Object>) element, trigger, x, y, z);
+        StructureTraversal traversal = ACTIVE.get();
+        if (!traversal.world.blockExists(x, y, z)) {
+            traversal.unloaded = true;
+            return false;
+        }
+        traversal.visitor.visit(machine, (IStructureElement<Object>) element, trigger, x, y, z);
         return true;
     }
 

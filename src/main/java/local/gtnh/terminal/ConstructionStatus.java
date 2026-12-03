@@ -18,7 +18,7 @@ final class ConstructionStatus {
         AutoPlaceEnvironment environment = AutoPlaceEnvironment.fromLegacy(
             (filter, simulate, count) -> Collections.emptyMap(), actor, message -> {});
         boolean[] pending = {false};
-        boolean supported = StructureTraversal.scan(target, world, trigger, (machine, element, chosen, x, y, z) -> {
+        StructureTraversal.Result result = StructureTraversal.scan(target, world, trigger, (machine, element, chosen, x, y, z) -> {
             if (pending[0]) return;
             if (!world.blockExists(x, y, z)) {
                 pending[0] = true;
@@ -42,6 +42,6 @@ final class ConstructionStatus {
                 }
             }
         });
-        return supported && !pending[0];
+        return result == StructureTraversal.Result.COMPLETE && !pending[0];
     }
 }

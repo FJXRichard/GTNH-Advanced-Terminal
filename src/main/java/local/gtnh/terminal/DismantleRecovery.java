@@ -9,49 +9,40 @@ import net.minecraft.item.ItemStack;
 
 final class DismantleRecovery {
     static boolean recover(EntityPlayerMP player, MeMaterials me, List<ItemStack> drops) {
-        if (!pack(player.inventory, remaining(me, drops, null), false, false)) return false;
-        if (me == null) return pack(player.inventory, drops, true, false);
-
-        List<ItemStack> deposited = new ArrayList<>();
-        List<ItemStack> remainder = remaining(me, drops, deposited);
-        if (pack(player.inventory, remainder, true, false)) return true;
-
-        boolean rolledBack = true;
-        for (ItemStack inserted : deposited) {
-            int count = me.undoDeposit(inserted);
-            if (count != inserted.stackSize) rolledBack = false;
-            if (count > 0) {
-                ItemStack returned = inserted.copy();
-                returned.stackSize = count;
-                remainder.add(returned);
-            }
+        InventoryPlayer inventory = player.inventory;
+        if (me == null) return pack(inventory, drops, true);
+        if (!pack(inventory, drops, false)) {
+            drops = reserveBackpack(inventory, me, drops);
+            if (drops == null) return false;
         }
-        if (rolledBack) return false;
-
-        // A storage provider kept some items. Restoring the block would duplicate those items.
-        pack(player.inventory, remainder, true, true);
-        for (ItemStack stack : remainder) if (stack.stackSize > 0) player.entityDropItem(stack, 0);
-        TerminalItem.say(player, "dismantleRecoveryFallback");
-        return true;
-    }
-
-    private static List<ItemStack> remaining(MeMaterials me, List<ItemStack> drops, List<ItemStack> deposited) {
-        if (me == null) return drops;
         List<ItemStack> remainder = new ArrayList<>();
         for (ItemStack drop : drops) {
-            ItemStack balance = me.deposit(drop, deposited == null);
+            ItemStack balance = me.deposit(drop);
             if (balance != null) remainder.add(balance);
-            int accepted = drop.stackSize - (balance == null ? 0 : balance.stackSize);
-            if (deposited != null && accepted > 0) {
-                ItemStack inserted = drop.copy();
-                inserted.stackSize = accepted;
-                deposited.add(inserted);
-            }
         }
-        return remainder;
+        return pack(inventory, remainder, true);
     }
 
-    private static boolean pack(InventoryPlayer inventory, List<ItemStack> drops, boolean commit, boolean partial) {
+    private static List<ItemStack> reserveBackpack(InventoryPlayer inventory, MeMaterials me, List<ItemStack> drops) {
+        // ME inserts are not atomic across stacks. One item can be transferred without a partial result.
+        for (int i = 0; i < drops.size(); i++) {
+            ItemStack single = drops.get(i).copy();
+            single.stackSize = 1;
+            List<ItemStack> remainder = new ArrayList<>(drops);
+            ItemStack smaller = drops.get(i).copy();
+            if (--smaller.stackSize == 0) {
+                remainder.remove(i);
+            } else {
+                remainder.set(i, smaller);
+            }
+            if (pack(inventory, remainder, false) && me.deposit(single) == null) {
+                return remainder;
+            }
+        }
+        return null;
+    }
+
+    private static boolean pack(InventoryPlayer inventory, List<ItemStack> drops, boolean commit) {
         if (drops.isEmpty()) return true;
         ItemStack[] packed = inventory.mainInventory.clone();
         for (ItemStack drop : drops) {
@@ -74,8 +65,7 @@ final class DismantleRecovery {
                 packed[i].stackSize = Math.min(remaining, limit);
                 remaining -= packed[i].stackSize;
             }
-            if (partial) drop.stackSize = remaining;
-            else if (remaining > 0) return false;
+            if (remaining > 0) return false;
         }
         if (commit) System.arraycopy(packed, 0, inventory.mainInventory, 0, packed.length);
         return true;

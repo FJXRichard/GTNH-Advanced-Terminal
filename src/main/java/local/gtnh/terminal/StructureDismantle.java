@@ -28,7 +28,6 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ChunkCoordinates;
-import net.minecraft.util.MathHelper;
 import net.minecraft.world.World;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.common.util.BlockSnapshot;
@@ -66,8 +65,19 @@ public final class StructureDismantle {
                     CHECKING.remove();
                 }
             }
-            if (!supported) supported = StructureTraversal.scan(target, plan.world, plan.trigger,
-                (machine, element, chosen, x, y, z) -> plan.consider(machine, element, chosen, x, y, z, false));
+            if (plan.unloaded) {
+                TerminalItem.say(actor, "structureUnloaded");
+                return true;
+            }
+            if (!supported) {
+                StructureTraversal.Result result = StructureTraversal.scan(target, plan.world, plan.trigger,
+                    (machine, element, chosen, x, y, z) -> plan.consider(machine, element, chosen, x, y, z, false));
+                if (result == StructureTraversal.Result.UNLOADED) {
+                    TerminalItem.say(actor, "structureUnloaded");
+                    return true;
+                }
+                supported = result == StructureTraversal.Result.COMPLETE;
+            }
         } catch (RuntimeException exception) {
             LogManager.getLogger(AdvancedTerminal.ID).warn("Could not read structure for dismantling", exception);
             return false;
@@ -111,15 +121,20 @@ public final class StructureDismantle {
         plan.consider(machine, (IStructureElement<Object>) element, plan.trigger, x, y, z, true);
     }
 
+    public static void checkedUnloaded(Object machine, World world) {
+        Plan plan = CHECKING.get();
+        if (plan != null && plan.world == world && plan.target == machine) plan.unloaded = true;
+    }
+
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void captureDrop(EntityJoinWorldEvent event) {
         DropCapture capture = DROPS.get();
-        if (capture == null || capture.world != event.world || !(event.entity instanceof EntityItem)
-            || event.entity.forceSpawn || !capture.cell.isAt(MathHelper.floor_double(event.entity.posX),
-                MathHelper.floor_double(event.entity.posY), MathHelper.floor_double(event.entity.posZ))) return;
+        if (capture == null || capture.world != event.world || !(event.entity instanceof EntityItem)) return;
         ItemStack drop = ((EntityItem) event.entity).getEntityItem();
         if (drop != null && drop.stackSize > 0) capture.items.add(drop.copy());
         event.setCanceled(true);
+        // World can ignore cancellation for forced spawns. Such entities must be inert even if added.
+        if (event.entity.forceSpawn) event.entity.setDead();
     }
 
     private static final class Plan {
@@ -131,6 +146,7 @@ public final class StructureDismantle {
         final Map<ChunkCoordinates, Cell> cells = new LinkedHashMap<>();
         final Map<Item, Map<Integer, Map<String, Integer>>> variants = new LinkedHashMap<>();
         boolean checked;
+        boolean unloaded;
 
         Plan(IConstructable target, TileEntity controller, EntityPlayerMP actor, ItemStack trigger) {
             this.target = target;
@@ -182,7 +198,7 @@ public final class StructureDismantle {
                 || ForgeHooks.onBlockBreakEvent(world, actor.theItemInWorldManager.getGameType(), actor, x, y, z).isCanceled()
                 || !cell.isPresent(world) || (!approved.contains(cell.tile) && containsFluid(cell.tile))) return false;
             BlockSnapshot snapshot = BlockSnapshot.getBlockSnapshot(world, x, y, z);
-            DropCapture capture = new DropCapture(world, cell);
+            DropCapture capture = new DropCapture(world);
             DROPS.set(capture);
             try {
                 boolean frame = cell.block instanceof BlockFrameBox;
@@ -251,10 +267,6 @@ public final class StructureDismantle {
             this.tile = tile;
         }
 
-        boolean isAt(int x, int y, int z) {
-            return this.x == x && this.y == y && this.z == z;
-        }
-
         boolean isPresent(World world) {
             return world.blockExists(x, y, z) && world.getBlock(x, y, z) == block
                 && world.getBlockMetadata(x, y, z) == meta && world.getTileEntity(x, y, z) == tile;
@@ -263,12 +275,10 @@ public final class StructureDismantle {
 
     private static final class DropCapture {
         final World world;
-        final Cell cell;
         final List<ItemStack> items = new ArrayList<>();
 
-        DropCapture(World world, Cell cell) {
+        DropCapture(World world) {
             this.world = world;
-            this.cell = cell;
         }
     }
 }
