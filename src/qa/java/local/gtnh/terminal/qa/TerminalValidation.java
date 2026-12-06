@@ -99,6 +99,7 @@ public class TerminalValidation {
     private int themeIndex;
     private int fluidThemeIndex = -1;
     private volatile boolean controllerSynced;
+    private volatile boolean controllerCleared;
     private static final String[] THEME_PACKS = {
         "", "Modernity-GTNH-UI-2.9.X-7693280.zip", "Modernity-Dark-test.zip", "Modernity-2.9.x-fa35a3d.zip"
     };
@@ -198,10 +199,13 @@ public class TerminalValidation {
             nextCapture(24);
         } else if (stage == 24 && captured && controllerSynced) {
             finishControllerSlot(mc);
+            clientTicks = 0;
+            stage = 30;
+        } else if (stage == 30 && controllerCleared) {
             clickButton(mc, 11);
             nextCapture(13);
-        } else if (stage == 24 && ++clientTicks > 240) {
-            write("FAIL controller reference did not synchronize to server");
+        } else if ((stage == 24 || stage == 30) && ++clientTicks > 240) {
+            write("FAIL controller slot change did not synchronize to server");
             stage = -1;
         } else if (stage == 13 && captured) {
             clickButton(mc, 41);
@@ -345,13 +349,17 @@ public class TerminalValidation {
         }
     }
     private static void click(Minecraft mc, int x, int y) {
+        click(mc, x, y, 0);
+    }
+
+    private static void click(Minecraft mc, int x, int y, int button) {
         GuiScreen screen = mc.currentScreen;
         for (Method method : screen.getClass().getDeclaredMethods()) {
             if (method.getReturnType() != void.class
                 || !Arrays.equals(method.getParameterTypes(), new Class<?>[]{int.class, int.class, int.class})) continue;
             try {
                 method.setAccessible(true);
-                method.invoke(screen, x, y, 0);
+                method.invoke(screen, x, y, button);
                 return;
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError("terminal GUI click", e);
@@ -400,12 +408,13 @@ public class TerminalValidation {
     }
 
     private void checkControllerSlot(Minecraft mc) {
-        clickButton(mc, 12);
-        GuiButton back = button(mc.currentScreen, 13);
-        int x = back.xPosition + 40, y = back.yPosition + 10;
+        GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
+        int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
         ItemStack held = mc.thePlayer.getHeldItem();
         int originalGlass = Settings.channel(held, Settings.GLASS);
         ItemStack furnace = ItemList.Machine_Multi_BlastFurnace.get(1);
+        click(mc, x, y);
+        require(button(mc.currentScreen, 12) != null, "empty controller slot stays on the main page");
         require(dragToSlot(furnace.copy(), x, y) == null, "NEI finishes its virtual drag");
         require(ControllerProfile.selected(held).isItemEqual(furnace)
             && ControllerProfile.channels(furnace).contains(Settings.COIL)
@@ -413,11 +422,18 @@ public class TerminalValidation {
             && optionCount(mc.currentScreen) == 1, "furnace profile shows only coil");
         require(mc.thePlayer.inventory.getItemStack() == null
             && Settings.channel(held, Settings.GLASS) == originalGlass, "virtual drag preserves cursor and channel settings");
+        clickButton(mc, 13);
     }
 
     private void finishControllerSlot(Minecraft mc) {
-        GuiButton back = button(mc.currentScreen, 13);
-        int x = back.xPosition + 40, y = back.yPosition + 10;
+        GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
+        int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+        click(mc, x, y);
+        require(optionCount(mc.currentScreen) == 1, "left-click on the home slot opens the selected machine");
+        clickButton(mc, 13);
+        clickButton(mc, 12);
+        require(optionCount(mc.currentScreen) > 9, "other structures still opens the general list with a selected machine");
+        clickButton(mc, 13);
         ItemStack tower = ItemList.MegaDistillationTower.get(1);
         ItemStack held = mc.thePlayer.getHeldItem();
         require(dragToSlot(tower.copy(), x, y) == null
@@ -425,9 +441,11 @@ public class TerminalValidation {
             && ControllerProfile.channels(tower).contains(Settings.HEIGHT)
             && !ControllerProfile.channels(tower).contains(Settings.COIL)
             && optionCount(mc.currentScreen) == 1, "switching controller refreshes channel list");
-        clickButton(mc, 17);
-        require(ControllerProfile.selected(held) == null && optionCount(mc.currentScreen) > 9,
-            "clearing the virtual slot restores the global channel list");
+        clickButton(mc, 13);
+        click(mc, x, y, 1);
+        require(ControllerProfile.selected(held) == null && button(mc.currentScreen, 12) != null,
+            "right-click clears the home slot and stays on the main page");
+        clickButton(mc, 12);
         clickButton(mc, 15);
         try {
             Field offset = mc.currentScreen.getClass().getDeclaredField("offset");
@@ -437,7 +455,7 @@ public class TerminalValidation {
             throw new AssertionError("read controller page", e);
         }
         clickButton(mc, 13);
-        log("PASS NEI virtual controller drag, per-machine channel filtering, clearing and pagination");
+        log("PASS home controller slot accepts NEI drags, left-click opens, right-click clears, and other channels page independently");
     }
 
     private static ItemStack dragToSlot(ItemStack drag, int x, int y) {
@@ -564,7 +582,7 @@ public class TerminalValidation {
             stage = 10;
         }
         if (stage == 24 && !captured && event.phase == TickEvent.Phase.END) {
-            ScreenShotHelper.saveScreenshot(directory, "terminal-1.6.0-controller-channels.png",
+            ScreenShotHelper.saveScreenshot(directory, "terminal-1.6.4-home-controller.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
             captured = true;
         }
@@ -591,11 +609,10 @@ public class TerminalValidation {
             constructionInventoryServer((EntityPlayerMP) e.player);
             return;
         }
-        if (stage == 24) {
+        if (stage == 24 || stage == 30) {
             ItemStack controller = ControllerProfile.selected(e.player.getHeldItem());
-            if (controller != null && controller.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1))) {
-                controllerSynced = true;
-            }
+            if (stage == 24) controllerSynced = controller != null && controller.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1));
+            else if (controller == null) controllerCleared = true;
             return;
         }
         if (stage != 1 && stage != 5 && stage != 17 && stage != 20 && stage != 22) return;
