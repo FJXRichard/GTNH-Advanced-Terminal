@@ -51,6 +51,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiMainMenu;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.inventory.GuiInventory;
+import net.minecraft.client.renderer.texture.ITextureObject;
+import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.resources.ResourcePackRepository;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.Items;
@@ -61,11 +64,14 @@ import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.CraftingManager;
 import net.minecraft.init.Blocks;
+import net.minecraft.network.play.client.C08PacketPlayerBlockPlacement;
+import net.minecraft.network.play.client.C0BPacketEntityAction;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldSettings;
 import net.minecraft.world.WorldType;
 import net.minecraft.util.ScreenShotHelper;
+import net.minecraft.util.IIcon;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.fluids.FluidRegistry;
@@ -76,6 +82,11 @@ import net.minecraftforge.oredict.OreDictionary;
 /** Optional test mod. Only runs in a marked isolated client and its own named flat world. */
 @Mod(modid="terminalvalidation", name="Terminal validation", version="1", dependencies="required-after:gtnhterminal")
 public class TerminalValidation {
+    private static final int QA_CASING_SLOT = 10, QA_COIL_SLOT = 11;
+    private static final int QA_CASINGS = 4, QA_COILS = 5;
+    private final boolean inventoryOnly = Boolean.getBoolean("terminal.validation.inventoryOnly");
+    private final boolean captureIcon = Boolean.getBoolean("terminal.validation.captureIcon");
+    private int furnaceX, furnaceY, furnaceZ, inventoryTicks;
     private final String runId = UUID.randomUUID().toString();
     private Path testSave;
     private volatile int stage;
@@ -142,10 +153,19 @@ public class TerminalValidation {
                 stage = -1;
                 return;
             }
-            stage = stage == 0 ? 1 : 5;
+            stage = inventoryOnly ? 25 : stage == 0 ? 1 : 5;
             String world = testSave.getFileName().toString();
             mc.launchIntegratedServer(world, world, new WorldSettings(12345, WorldSettings.GameType.SURVIVAL,
                 false,false,WorldType.FLAT).enableCommands());
+            return;
+        }
+        if (stage >= 26 && stage <= 28) {
+            checkConstructionInventory(mc);
+            return;
+        }
+        if (stage == 29 && ++clientTicks > 120) {
+            write("FAIL did not capture the terminal in the backpack");
+            stage = -1;
             return;
         }
         if (stage >= 6 && stage <= 16 && stage != 10 && stage != 11 && ++clientTicks > 240) {
@@ -537,6 +557,12 @@ public class TerminalValidation {
     @SubscribeEvent
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 29 && clientTicks >= 20 && event.phase == TickEvent.Phase.END
+            && mc.currentScreen instanceof GuiInventory) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-item-inventory.png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            stage = 10;
+        }
         if (stage == 24 && !captured && event.phase == TickEvent.Phase.END) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-1.6.0-controller-channels.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
@@ -561,6 +587,10 @@ public class TerminalValidation {
     @SubscribeEvent
     public void player(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)) return;
+        if (inventoryOnly) {
+            constructionInventoryServer((EntityPlayerMP) e.player);
+            return;
+        }
         if (stage == 24) {
             ItemStack controller = ControllerProfile.selected(e.player.getHeldItem());
             if (controller != null && controller.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1))) {
@@ -610,6 +640,97 @@ public class TerminalValidation {
             problem.printStackTrace();
             write("FAIL " + problem);
         }
+    }
+
+    private void constructionInventoryServer(EntityPlayerMP player) {
+        if (stage != 25 && stage != 27) return;
+        World world = player.worldObj;
+        if (testSave == null || !testSave.getFileName().toString().equals(world.getWorldInfo().getWorldName())) return;
+        try {
+            if (stage == 25) {
+                if (++ticks < 80) return;
+                require(ownsSave(world.getSaveHandler().getWorldDirectory().toPath()), "active QA save ownership");
+                furnaceX = (int) Math.floor(player.posX);
+                furnaceY = 140;
+                furnaceZ = (int) Math.floor(player.posZ);
+                clear(world, furnaceX, furnaceY, furnaceZ);
+                machine(player, furnaceX, furnaceY, furnaceZ, ItemList.Machine_Multi_BlastFurnace,
+                    ForgeDirection.NORTH);
+                world.setBlock(furnaceX, furnaceY - 1, furnaceZ - 2, Blocks.stone);
+                player.setPositionAndUpdate(furnaceX + 0.5, furnaceY, furnaceZ - 1.5);
+                Arrays.fill(player.inventory.mainInventory, null);
+                player.inventory.currentItem = 0;
+                ItemStack terminal = new ItemStack(AdvancedTerminal.ITEM);
+                Settings.setChannel(terminal, Settings.COIL, HeatingCoilLevel.MV.getTier() + 1);
+                player.inventory.mainInventory[0] = terminal;
+                player.inventory.mainInventory[QA_CASING_SLOT] = new ItemStack(GregTechAPI.sBlockCasings1, QA_CASINGS, 11);
+                player.inventory.mainInventory[QA_COIL_SLOT] = new ItemStack(GregTechAPI.sBlockCasings5, QA_COILS,
+                    BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV));
+                player.inventory.markDirty();
+                player.sendContainerToPlayer(player.inventoryContainer);
+                stage = 26;
+            } else if (inventoryCount(player.inventory.mainInventory, QA_COIL_SLOT) == 0
+                && inventoryCount(player.inventory.mainInventory, QA_CASING_SLOT) == 0) {
+                int coils = count(world, furnaceX, furnaceY, furnaceZ, GregTechAPI.sBlockCasings5,
+                    BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV));
+                int casings = count(world, furnaceX, furnaceY, furnaceZ, GregTechAPI.sBlockCasings1, 11);
+                require(coils == QA_COILS && casings == QA_CASINGS, "expected partial survival construction");
+                log("Server placed " + casings + " casings and " + coils + " of 16 coils; both backpack slots empty");
+                stage = 28;
+            }
+        } catch (Exception | AssertionError failure) {
+            write("FAIL construction inventory: " + failure);
+            stage = -1;
+        }
+    }
+
+    private void checkConstructionInventory(Minecraft mc) {
+        int currentStage = stage;
+        if (++inventoryTicks > 160) {
+            write("FAIL construction inventory timed out at stage " + currentStage);
+            stage = -1;
+        }
+        if (stage == -1 || mc.thePlayer == null || mc.theWorld == null) return;
+        ItemStack[] inventory = mc.thePlayer.inventory.mainInventory;
+        int casings = inventoryCount(inventory, QA_CASING_SLOT);
+        int coils = inventoryCount(inventory, QA_COIL_SLOT);
+        if (currentStage == 26 && mc.currentScreen == null && !mc.thePlayer.capabilities.isCreativeMode
+            && mc.thePlayer.getHeldItem() != null && mc.thePlayer.getHeldItem().getItem() == AdvancedTerminal.ITEM
+            && casings == QA_CASINGS && coils == QA_COILS
+            && mc.thePlayer.getDistanceSq(furnaceX + 0.5, furnaceY + 0.5, furnaceZ + 0.5) < 16
+            && mc.theWorld.getTileEntity(furnaceX, furnaceY, furnaceZ) instanceof IGregTechTileEntity) {
+            inventoryTicks = 0;
+            stage = 27;
+            mc.thePlayer.sendQueue.addToSendQueue(new C0BPacketEntityAction(mc.thePlayer, 1));
+            mc.thePlayer.sendQueue.addToSendQueue(new C08PacketPlayerBlockPlacement(furnaceX, furnaceY, furnaceZ,
+                ForgeDirection.NORTH.ordinal(), mc.thePlayer.getHeldItem(), 0.5f, 0.5f, 0));
+            mc.thePlayer.sendQueue.addToSendQueue(new C0BPacketEntityAction(mc.thePlayer, 2));
+            log("Sent survival sneak/use packets with " + casings + " casings and " + coils + " coils in backpack");
+        } else if (currentStage == 28 && (casings == 0 && coils == 0 || inventoryTicks >= 60)) {
+            boolean synced = casings == 0 && coils == 0;
+            write((synced ? "PASS" : "FAIL")
+                + " partial survival construction, client backpack before clicking: " + casings + " casings, "
+                + coils + " coils (server: 0 casings, 0 coils)");
+            stage = 10;
+            if (synced && captureIcon) {
+                ITextureObject atlas = mc.getTextureManager().getTexture(TextureMap.locationItemsTexture);
+                IIcon icon = atlas instanceof TextureMap
+                    ? ((TextureMap) atlas).getAtlasSprite("gtnhterminal:advanced_terminal") : null;
+                if (icon == null || !"gtnhterminal:advanced_terminal".equals(icon.getIconName())
+                    || icon.getIconWidth() != 16 || icon.getIconHeight() != 16) {
+                    write("FAIL terminal icon was not loaded as a 16x16 item sprite: " + icon);
+                    return;
+                }
+                log("PASS loaded 16x16 terminal icon in item atlas");
+                mc.displayGuiScreen(new GuiInventory(mc.thePlayer));
+                clientTicks = 0;
+                stage = 29;
+            }
+        }
+    }
+
+    private static int inventoryCount(ItemStack[] inventory, int slot) {
+        return inventory[slot] == null ? 0 : inventory[slot].stackSize;
     }
 
     private boolean ownsSave(Path path) throws java.io.IOException {
