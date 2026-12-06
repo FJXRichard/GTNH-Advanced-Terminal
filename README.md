@@ -55,7 +55,7 @@ AE 模式在生存中从绑定的 ME 网络提取搭建材料，替换下来的�
 
 ## 构建
 
-用 JDK 25 运行 Gradle，并准备 JDK 8 和 JDK 17 工具链。在此目录执行 `gradlew.bat reobfJar`。成品为 `build/libs/gtnh-advanced-terminal-1.6.1.jar`。结构扫描使用 GTNH 自带的 UniMixins。升级时移出旧 JAR，单人游戏放入实例的 `mods`，联机时客户端和服务端均需更新。
+用 JDK 25 运行 Gradle，并准备 JDK 8 和 JDK 17 工具链。在此目录执行 `gradlew.bat reobfJar`。成品为 `build/libs/gtnh-advanced-terminal-1.6.2.jar`。结构扫描使用 GTNH 自带的 UniMixins。升级时移出旧 JAR，单人游戏放入实例的 `mods`，联机时客户端和服务端均需更新。
 
 `src/qa` 下的游戏内验收模组可通过 `gradlew.bat -PterminalQa reobfJar` 单独构建。仅在专用测试实例中同时安装正式包和 QA 包，并创建 `.minecraft/.terminal-validation` 标记。每次运行会创建独立的 `Terminal-validation-*` 平坦测试世界，并在实例目录写入验收结果。
 

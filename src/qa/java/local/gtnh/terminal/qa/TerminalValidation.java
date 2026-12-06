@@ -717,11 +717,11 @@ public class TerminalValidation {
                 IIcon icon = atlas instanceof TextureMap
                     ? ((TextureMap) atlas).getAtlasSprite("gtnhterminal:advanced_terminal") : null;
                 if (icon == null || !"gtnhterminal:advanced_terminal".equals(icon.getIconName())
-                    || icon.getIconWidth() != 16 || icon.getIconHeight() != 16) {
-                    write("FAIL terminal icon was not loaded as a 16x16 item sprite: " + icon);
+                    || icon.getIconWidth() != 32 || icon.getIconHeight() != 32) {
+                    write("FAIL terminal icon was not loaded as a 32x32 item sprite: " + icon);
                     return;
                 }
-                log("PASS loaded 16x16 terminal icon in item atlas");
+                log("PASS loaded 32x32 terminal icon in item atlas");
                 mc.displayGuiScreen(new GuiInventory(mc.thePlayer));
                 clientTicks = 0;
                 stage = 29;
