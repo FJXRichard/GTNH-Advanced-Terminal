@@ -7,6 +7,7 @@ import com.gtnewhorizon.structurelib.structure.IStructureDefinition;
 import gregtech.api.enums.HeatingCoilLevel;
 import gregtech.api.metatileentity.implementations.MTEEnhancedMultiBlockBase;
 import gregtech.common.misc.GTStructureChannels;
+import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
 import gtnhlanth.common.tileentity.MTELINAC;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
@@ -16,7 +17,9 @@ public final class Settings {
     public static final String GLASS = GTStructureChannels.BOROGLASS.get();
     public static final String HEIGHT = GTStructureChannels.STRUCTURE_HEIGHT.get();
     public static final String LENGTH = GTStructureChannels.STRUCTURE_LENGTH.get();
-    public static final String HATCH = GTStructureChannels.HATCH.get();
+    public static final String HATCH = "gt_hatch";
+    private static final String LEGACY_NO_HATCH = "gt_no_hatch";
+    static final boolean HAS_MACHINE_CHANNELS = hasMachineChannels();
     public static final int MAX_REPEAT = 256;
 
     private static final String REPEAT_TAG = "RepeatPieces";
@@ -109,6 +112,13 @@ public final class Settings {
     ItemStack trigger(ItemStack held, IConstructable target) {
         ItemStack result = held.copy();
         ControllerProfile.clear(result);
+        if (!HAS_MACHINE_CHANNELS) {
+            setChannel(result, LEGACY_NO_HATCH, shellOnly ? 1 : 0);
+            setChannel(result, HATCH, 0);
+            if (target instanceof MTEDistillationTower && channel(result, HEIGHT) == 0) {
+                setChannel(result, HEIGHT, Math.min(12, repeat + 2));
+            }
+        }
         result.stackSize = 1;
         String masterDimension = masterDimension(target);
         if (masterDimension != null) {
@@ -142,12 +152,21 @@ public final class Settings {
 
     private void applyRepeat(ItemStack trigger, IStructureDefinition<?> structure, String name, boolean relative) {
         if (channel(trigger, name) > 0) return;
-        IChannelDefinition definition = structure == null ? null : structure.getChannelDefinition(name);
+        IChannelDefinition definition = structure == null || !HAS_MACHINE_CHANNELS ? null : structure.getChannelDefinition(name);
         if (definition == null || relative) {
             if (repeat > 1) setChannel(trigger, name, repeat);
         } else {
             int minimum = definition.getMinimumValue();
             setChannel(trigger, name, (int) Math.min(definition.getMaximumValue(), (long) minimum + repeat - 1));
+        }
+    }
+
+    private static boolean hasMachineChannels() {
+        try {
+            IStructureDefinition.class.getMethod("getChannelDefinitions");
+            return true;
+        } catch (NoSuchMethodException ignored) {
+            return false;
         }
     }
 

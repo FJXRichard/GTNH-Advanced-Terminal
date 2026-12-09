@@ -1,6 +1,6 @@
 # GTNH 高级终端
 
-用手持终端预览、搭建、换件和拆除多方块机器。适配 GTNH 2.9.2（Minecraft 1.7.10、GregTech 5.09.54.277、StructureLib 1.4.47）。物品 ID 为 `gtnhterminal:advanced_terminal`。
+用手持终端预览、搭建、换件和拆除多方块机器。面向 GTNH 2.9.2（Minecraft 1.7.10、GregTech 5.09.54.277、StructureLib 1.4.47），也兼容 GTNH 2.8.4 的旧版 NEI 界面。物品 ID 为 `gtnhterminal:advanced_terminal`。
 
 从[发行页](https://github.com/FJXRichard/GTNH-Advanced-Terminal/releases/latest)下载正式版 JAR，放进整合包的 `mods` 目录。升级时先移出旧版 JAR。联机时，客户端和服务端用同一版本。发行页也提供对应的源码压缩包。
 
@@ -55,7 +55,7 @@
 
 ## 构建
 
-用 JDK 25 跑 Gradle，另备 JDK 8 和 JDK 17 工具链。在仓库根目录执行 `gradlew.bat reobfJar`，生成 `build/libs/gtnh-advanced-terminal-1.6.4.jar`。结构扫描使用 GTNH 自带的 UniMixins。
+用 JDK 25 跑 Gradle，另备 JDK 8 和 JDK 17 工具链。在仓库根目录执行 `gradlew.bat reobfJar`，生成 `build/libs/gtnh-advanced-terminal-1.6.5.jar`。结构扫描使用 GTNH 自带的 UniMixins。
 
 `src/qa` 下的游戏内验收模组可通过 `gradlew.bat -PterminalQa reobfJar` 单独构建。仅在专用测试实例中同时安装正式包和 QA 包，并创建 `.minecraft/.terminal-validation` 标记。每次运行会创建独立的 `Terminal-validation-*` 平坦测试世界，并在实例目录写入验收结果。
 

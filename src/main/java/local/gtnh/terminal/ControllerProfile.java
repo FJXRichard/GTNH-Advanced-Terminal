@@ -38,8 +38,10 @@ public final class ControllerProfile {
         Set<String> names = new TreeSet<>();
         MTEEnhancedMultiBlockBase<?> machine = machine(controller);
         if (machine == null) return names;
-        for (IChannelDefinition definition : machine.getStructureDefinition().getChannelDefinitions()) {
-            names.add(definition.getChannel());
+        if (Settings.HAS_MACHINE_CHANNELS) {
+            for (IChannelDefinition definition : machine.getStructureDefinition().getChannelDefinitions()) {
+                names.add(definition.getChannel());
+            }
         }
         String dimension = Settings.masterDimension(machine);
         if (dimension != null) names.add(dimension);

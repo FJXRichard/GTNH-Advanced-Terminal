@@ -85,6 +85,7 @@ public class TerminalValidation {
     private static final int QA_CASING_SLOT = 10, QA_COIL_SLOT = 11;
     private static final int QA_CASINGS = 4, QA_COILS = 5;
     private final boolean inventoryOnly = Boolean.getBoolean("terminal.validation.inventoryOnly");
+    private final boolean legacyGui = Boolean.getBoolean("terminal.validation.legacyGui");
     private final boolean captureIcon = Boolean.getBoolean("terminal.validation.captureIcon");
     private int furnaceX, furnaceY, furnaceZ, inventoryTicks;
     private final String runId = UUID.randomUUID().toString();
@@ -154,10 +155,36 @@ public class TerminalValidation {
                 stage = -1;
                 return;
             }
-            stage = inventoryOnly ? 25 : stage == 0 ? 1 : 5;
+            stage = legacyGui ? 31 : inventoryOnly ? 25 : stage == 0 ? 1 : 5;
             String world = testSave.getFileName().toString();
             mc.launchIntegratedServer(world, world, new WorldSettings(12345, WorldSettings.GameType.SURVIVAL,
                 false,false,WorldType.FLAT).enableCommands());
+            return;
+        }
+        if (stage == 32 && mc.thePlayer != null && mc.thePlayer.getHeldItem() != null
+            && mc.thePlayer.getHeldItem().getItem() == AdvancedTerminal.ITEM) {
+            mc.displayGuiScreen(new GuiInventory(mc.thePlayer));
+            mc.displayGuiScreen(null);
+            mc.playerController.sendUseItem(mc.thePlayer, mc.theWorld, mc.thePlayer.getHeldItem());
+            clientTicks = 0;
+            stage = 33;
+            return;
+        }
+        if (stage == 33) {
+            if (mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen && ++clientTicks > 15) {
+                clickButton(mc, 12);
+                require(optionCount(mc.currentScreen) > 0, "legacy channel list is available");
+                clickButton(mc, 13);
+                GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
+                int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+                ItemStack controller = ItemList.Machine_Multi_BlastFurnace.get(1);
+                require(dragToSlot(controller.copy(), x, y) == null, "legacy NEI drag");
+                clickButton(mc, 13);
+                click(mc, x, y, 1);
+                require(ControllerProfile.selected(mc.thePlayer.getHeldItem()) == null, "legacy clear");
+                write("PASS legacy inventory, terminal GUI, channel list, NEI drop and clear");
+                stage = 10;
+            }
             return;
         }
         if (stage >= 26 && stage <= 28) {
@@ -605,6 +632,16 @@ public class TerminalValidation {
     @SubscribeEvent
     public void player(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)) return;
+        if (legacyGui) {
+            if (stage == 31 && testSave != null
+                && testSave.getFileName().toString().equals(e.player.worldObj.getWorldInfo().getWorldName())) {
+                e.player.inventory.currentItem = 0;
+                e.player.inventory.setInventorySlotContents(0, new ItemStack(AdvancedTerminal.ITEM));
+                ((EntityPlayerMP) e.player).sendContainerToPlayer(e.player.inventoryContainer);
+                stage = 32;
+            }
+            return;
+        }
         if (inventoryOnly) {
             constructionInventoryServer((EntityPlayerMP) e.player);
             return;

@@ -14,7 +14,7 @@ import gregtech.api.interfaces.IHeatingCoil;
 import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
 import gregtech.api.metatileentity.implementations.MTEHatch;
 import gregtech.common.blocks.BlockCasings5;
-import gregtech.common.misc.GTStructureChannels;
+import local.gtnh.terminal.mixin.StructureUtilityAccessor;
 import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
 import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
 import net.minecraft.block.Block;
@@ -48,15 +48,17 @@ final class ShellPlan {
         furnace = target instanceof MTEElectricBlastFurnace;
         if (furnace) {
             MTEElectricBlastFurnace machine = (MTEElectricBlastFurnace) target;
-            machine.getStructureDefinition().iterate("main", world, machine.getExtendedFacing(),
-                controller.xCoord, controller.yCoord, controller.zCoord, 1, 3, 0, walker());
+            StructureUtilityAccessor.visit(machine.getStructureDefinition().getStructureFor("main"),
+                world, machine.getExtendedFacing(), controller.xCoord, controller.yCoord, controller.zCoord,
+                1, 3, 0, walker(), "gtnhterminal");
         } else {
-            height = GTStructureChannels.STRUCTURE_HEIGHT.getValueLimited(trigger, 3, 12);
+            height = Math.max(3, Math.min(12, Settings.channel(trigger, Settings.HEIGHT)));
             MTEDistillationTower tower = (MTEDistillationTower) target;
             for (int layer = 0; layer < height; layer++) {
                 String piece = layer == 0 ? "base" : layer == height - 1 ? "topHint" : "layerHint";
-                tower.getStructureDefinition().iterate(piece, world, tower.getExtendedFacing(),
-                    controller.xCoord, controller.yCoord, controller.zCoord, 1, layer, 0, walker());
+                StructureUtilityAccessor.visit(tower.getStructureDefinition().getStructureFor(piece),
+                    world, tower.getExtendedFacing(), controller.xCoord, controller.yCoord, controller.zCoord,
+                    1, layer, 0, walker(), "gtnhterminal");
             }
         }
     }

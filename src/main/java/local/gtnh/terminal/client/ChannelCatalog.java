@@ -61,6 +61,7 @@ final class ChannelCatalog {
 
     private static Set<String> visibleChannels(Set<String> channels) {
         channels.remove(Settings.HATCH);
+        channels.remove("gt_no_hatch");
         channels.remove(StructureLibAPI.CHANNEL_SHOW_ERROR);
         channels.remove("if_upgrade");
         if (channels.remove(FARM_TIER) && ChannelDescription.getAll().containsKey(FARM_TIER)) {

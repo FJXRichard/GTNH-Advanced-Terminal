@@ -154,6 +154,7 @@ public final class StructureDismantle {
             world = controller.getWorldObj();
             this.trigger = trigger.copy();
             Settings.setChannel(this.trigger, Settings.HATCH, 1);
+            Settings.setChannel(this.trigger, "gt_no_hatch", 0);
             environment = AutoPlaceEnvironment.fromLegacy((filter, simulate, count) -> Collections.emptyMap(),
                 actor, chat -> {});
             ChannelDescription.getAll().keySet().forEach(channel -> StructureVariants.forEach(channel, (stack, value) -> {
