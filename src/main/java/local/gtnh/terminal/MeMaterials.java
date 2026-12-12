@@ -32,7 +32,12 @@ final class MeMaterials implements IItemSource {
     private final IMEMonitor<IAEItemStack> items;
     private final PlayerSource source;
 
-    private MeMaterials(IMEMonitor<IAEItemStack> items, EntityPlayerMP player) {
+    private final boolean canReturn;
+    private boolean batching;
+    private ItemStack reserve;
+
+    private MeMaterials(IMEMonitor<IAEItemStack> items, EntityPlayerMP player, boolean canReturn) {
+        this.canReturn = canReturn;
         this.items = items;
         source = new PlayerSource(player, null);
     }
@@ -104,13 +109,14 @@ final class MeMaterials implements IItemSource {
             if (access != Access.RECOVER) TerminalItem.say(player, "aeOffline");
             return null;
         }
-        return new MeMaterials(items, player);
+        return new MeMaterials(items, player, inject);
     }
 
     @Override
     public Map<ItemStack, Integer> take(Predicate<ItemStack> filter, boolean simulate, int count) {
         Map<ItemStack, Integer> result = new LinkedHashMap<>();
         if (count <= 0) return result;
+        flushReserve();
         List<IAEItemStack> candidates = new ArrayList<>();
         for (IAEItemStack stored : items.getStorageList()) {
             if (stored.getStackSize() > 0 && filter.test(stored.getItemStack())) candidates.add(stored.copy());
@@ -129,12 +135,41 @@ final class MeMaterials implements IItemSource {
     @Override
     public boolean takeOne(ItemStack stack, boolean simulate) {
         if (stack == null || stack.getItem() == null || stack.stackSize != 1) throw new IllegalArgumentException();
-        return extract(stack, 1, simulate) == 1;
+        if (!batching || stack.hasTagCompound() || !(stack.getItem() instanceof net.minecraft.item.ItemBlock)
+                || stack.getMaxStackSize() < 2) return extract(stack, 1, simulate) == 1;
+        if (reserve != null && reserve.isItemEqual(stack)) {
+            if (!simulate && --reserve.stackSize == 0) reserve = null;
+            return true;
+        }
+        if (simulate) return extract(stack, 1, true) == 1;
+        flushReserve();
+        int taken = extract(stack, Math.min(32, stack.getMaxStackSize()), false);
+        if (taken > 1) {
+            reserve = stack.copy();
+            reserve.stackSize = taken - 1;
+        }
+        return taken > 0;
+    }
+
+    void beginBatch() { batching = canReturn; }
+
+    void endBatch() {
+        batching = false;
+        flushReserve();
+    }
+
+    private void flushReserve() {
+        if (reserve == null) return;
+        ItemStack unused = reserve;
+        reserve = null;
+        restore(unused);
     }
 
     @Override
     public boolean takeAll(ItemStack stack, boolean simulate) {
         if (stack == null || stack.getItem() == null) throw new IllegalArgumentException();
+        if (stack.stackSize == 1) return takeOne(stack, simulate);
+        flushReserve();
         if (extract(stack, stack.stackSize, true) != stack.stackSize) return false;
         if (simulate) return true;
         int taken = extract(stack, stack.stackSize, false);

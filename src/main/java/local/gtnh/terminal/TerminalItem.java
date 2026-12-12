@@ -54,7 +54,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
         TileEntity tile = world.getTileEntity(x, y, z);
         return targetAt(tile) != null || (player.isSneaking() && tile instanceof IGridHost);
     }
-    private static IConstructable targetAt(TileEntity tile) {
+    static IConstructable targetAt(TileEntity tile) {
         return tile instanceof IConstructableProvider ? ((IConstructableProvider) tile).getConstructable()
             : tile instanceof IConstructable ? (IConstructable) tile : null;
     }
@@ -84,6 +84,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
         }
         if (!(player instanceof EntityPlayerMP)) return true;
         EntityPlayerMP actor = (EntityPlayerMP) player;
+        if (player.isSneaking() && ConstructionJobs.cancel(actor)) return true;
         if (player.isSneaking() && (!world.canMineBlock(player, x, y, z) || !player.canPlayerEdit(x,y,z,side,stack))) {
             say(player, "denied");
             return true;
@@ -117,8 +118,12 @@ public final class TerminalItem extends ItemConstructableTrigger {
                 return true;
             }
             ConstructableCooldownAccessor.terminalRecordUse(actor);
+            if (settings.buildMode != Settings.BuildMode.PRECISE) {
+                ConstructionJobs.start(actor, stack, target, tile, side, trigger, settings, me);
+                return true;
+            }
         }
-        if (ShellPlan.supports(target)) {
+        if (ShellPlan.supports(target) && (!player.isSneaking() || settings.shellOnly)) {
             ShellPlan plan = new ShellPlan(actor, tile, settings);
             plan.scan(target, trigger);
             if (!player.isSneaking()) {
@@ -164,7 +169,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
             ? "nativeDone" : placed == -2 ? "previewOnly" : "nativePending");
         return true;
     }
-    private static void syncConstructionInventory(EntityPlayerMP actor) {
+    static void syncConstructionInventory(EntityPlayerMP actor) {
         actor.inventory.markDirty();
         // The vanilla block-use handler can suppress slot deltas while updating the container cache.
         actor.sendContainerToPlayer(actor.inventoryContainer);
@@ -190,6 +195,8 @@ public final class TerminalItem extends ItemConstructableTrigger {
         Settings settings = new Settings(stack);
         lines.add(StatCollector.translateToLocal("terminal.tip"));
         lines.add(StatCollector.translateToLocal("terminal.controls"));
+        lines.add(StatCollector.translateToLocal("terminal.mode") + " · "
+            + StatCollector.translateToLocal("terminal.mode" + settings.buildMode));
         lines.add(settings.material().getName() + "  " + settings.material().getHeat() + " K");
     }
 }

@@ -25,7 +25,7 @@ public class TerminalContainer extends Container {
     }
     @Override
     public boolean enchantItem(EntityPlayer player, int action) {
-        if (!(player instanceof EntityPlayerMP) || !canInteractWith(player) || action < 0 || action > 9) return false;
+        if (!(player instanceof EntityPlayerMP) || !canInteractWith(player) || action < 0 || (action > 9 && action != 17)) return false;
         ItemStack held = player.getHeldItem();
         Settings.migrate(held);
         new Settings(held).adjust(held, action);

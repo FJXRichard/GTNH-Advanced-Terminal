@@ -222,6 +222,10 @@ public class TerminalValidation {
                 "main item buttons leave room around a 16-pixel icon");
             require(buttonIcon(button(mc.currentScreen, 10)) != null
                 && buttonIcon(button(mc.currentScreen, 11)) != null, "main settings show the current coil and glass");
+            require(button(mc.currentScreen, 17) != null && !button(mc.currentScreen, 17).displayString.isEmpty()
+                && button(mc.currentScreen, 17).yPosition > button(mc.currentScreen, 2).yPosition + button(mc.currentScreen, 2).height
+                && button(mc.currentScreen, 17).yPosition + button(mc.currentScreen, 17).height < button(mc.currentScreen, 4).yPosition,
+                "build mode is visible between repeats and shell options");
             checkControllerSlot(mc);
             nextCapture(24);
         } else if (stage == 24 && captured && controllerSynced) {
@@ -652,6 +656,11 @@ public class TerminalValidation {
             else if (controller == null) controllerCleared = true;
             return;
         }
+        if (stage == 40) {
+            try { checkSmartForge((EntityPlayerMP)e.player); }
+            catch (Throwable failure) { stage = -1; failure.printStackTrace(); write("FAIL " + failure); }
+            return;
+        }
         if (stage != 1 && stage != 5 && stage != 17 && stage != 20 && stage != 22) return;
         EntityPlayerMP p = (EntityPlayerMP)e.player;
         if (testSave == null || !testSave.getFileName().toString().equals(p.worldObj.getWorldInfo().getWorldName())
@@ -663,8 +672,8 @@ public class TerminalValidation {
                 stage = 2;
                 exercise(p);
                 log("PASS builds, recipe, inventory and controller validation");
-                setupME(p);
-                stage = 17;
+                beginSmartForge(p);
+                stage = 40;
             } else if (stage == 17) {
                 stage = 2;
                 exerciseME(p);
@@ -795,6 +804,78 @@ public class TerminalValidation {
     private static boolean fluidDialog(Minecraft mc) {
         return mc.currentScreen != null && "DismantleConfirmScreen".equals(mc.currentScreen.getClass().getSimpleName());
     }
+    private ItemStack[] savedInventory;
+    private int forgeTicks, canceledLeft;
+    private boolean testingFast, forgeSettled;
+    private long forgeStart;
+    private void beginSmartForge(EntityPlayerMP player) {
+        int x = towerX + 12, y = towerY + 65, z = towerZ;
+        World world = player.worldObj;
+        int meta = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV);
+        if (savedInventory == null) savedInventory = player.inventory.mainInventory.clone();
+        Arrays.fill(player.inventory.mainInventory, null);
+        ItemStack terminal = new ItemStack(AdvancedTerminal.ITEM);
+        Settings.setChannel(terminal, Settings.COIL, 2);
+        player.inventory.mainInventory[0] = terminal;
+        for (int i = 1; i <= 33; i++) player.inventory.mainInventory[i] = new ItemStack(GregTechAPI.sBlockCasings5,64,meta);
+        for (int a = x-35; a <= x+35; a++) for (int b = y-3; b <= y+49; b++) for (int c = z-35; c <= z+35; c++) {
+            if (world.getBlock(a,b,c) == GregTechAPI.sBlockCasings5 && world.getBlockMetadata(a,b,c) == meta)
+                world.setBlockToAir(a,b,c);
+        }
+        world.setBlock(x,y-1,z-2,Blocks.stone);
+        player.setPositionAndUpdate(x+.5,y,z-1.5);
+        if (testingFast) {
+            Container menu = new TerminalContainer(player);
+            require(menu.enchantItem(player, 17)
+                && new Settings(terminal).buildMode == Settings.BuildMode.FAST, "fast mode selected");
+        }
+        forgeStart = System.nanoTime();
+        forgeTicks = 0;
+        use(player,x,y,z,true);
+        log((testingFast ? "Fast" : "Smart") + " forge first round remaining "
+            + backpackCount(player,new ItemStack(GregTechAPI.sBlockCasings5,1,meta)));
+    }
+
+    private void checkSmartForge(EntityPlayerMP player) {
+        int meta = BlockCasings5.getMetaFromCoilHeat(HeatingCoilLevel.MV);
+        int left = backpackCount(player, new ItemStack(GregTechAPI.sBlockCasings5,1,meta));
+        if (forgeTicks < 0) {
+            require(left == canceledLeft, "canceled job cannot take more coils");
+            if (++forgeTicks == 0) {
+                log("PASS canceled construction stayed stopped for five ticks");
+                testingFast = true;
+                beginSmartForge(player);
+            }
+            return;
+        }
+        require(++forgeTicks < 400, "forge stalled, remaining " + left);
+        if (left != 0) return;
+        if (!testingFast && forgeSettled) {
+            beginSmartForge(player);
+            canceledLeft = backpackCount(player, new ItemStack(GregTechAPI.sBlockCasings5,1,meta));
+            require(canceledLeft > 0 && canceledLeft < 2112, "cancel fixture must have work in progress");
+            useImmediately(player,towerX+12,towerY+65,towerZ,true);
+            require(canceledLeft == backpackCount(player,new ItemStack(GregTechAPI.sBlockCasings5,1,meta)),
+                "second click cancels before taking another batch");
+            forgeTicks = -5;
+            return;
+        }
+        long elapsed = (System.nanoTime() - forgeStart) / 1000000;
+        require(countVolume(player.worldObj, towerX+12, towerY+65, towerZ, 35, GregTechAPI.sBlockCasings5,meta) == 2112,
+            "smart forge places all 2112 coils");
+        log("PASS single " + (testingFast ? "fast" : "smart") + " use restored 2112 plasma forge coils in "
+            + forgeTicks + " ticks / " + elapsed + " ms");
+        if (!testingFast) {
+            // Let the last positive return finish before starting the cancellation test.
+            forgeSettled = true;
+            return;
+        }
+        System.arraycopy(savedInventory,0,player.inventory.mainInventory,0,savedInventory.length);
+        player.setPositionAndUpdate(towerX+.5,towerY+1,towerZ-1.5);
+        setupME(player);
+        stage = 17;
+    }
+
     private void setupME(EntityPlayerMP player) {
         aeX = towerX + 10;
         World world = player.worldObj;
@@ -830,14 +911,13 @@ public class TerminalValidation {
         require(new Settings(player.getHeldItem()).hasMELink, "sneak-use binds the drive");
 
         ItemStack casings = new ItemStack(GregTechAPI.sBlockCasings1, 16, 11);
-        fillME(items, actor, casings, 16);
+        fillME(items, actor, casings, 27);
         fillME(items, actor, oldCoil, 16);
         fillME(items, actor, newCoil, 15);
         use(player, aeX, y, z, true);
-        use(player, aeX, y, z, true);
         require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, old) == 16
-            && stored(items, actor, oldCoil) == 0 && stored(items, actor, casings) == 0,
-            "ME mode builds all sixteen coils and consumes only ME materials");
+            && stored(items, actor, oldCoil) == 0 && stored(items, actor, casings) == 11,
+            "one ME build consumes exactly 16 coils and returns 11 surplus casings");
         require(player.inventory.mainInventory[2].stackSize == 4, "backpack stack intact after ME build");
 
         require(container.enchantItem(player, 1) && container.enchantItem(player, 5), "select nichrome replacement");
@@ -1103,6 +1183,11 @@ public class TerminalValidation {
         machine(p,x+1,y,z+1,ItemList.Hatch_Input_LV,ForgeDirection.EAST);
         for (int layer=1;layer<6;layer++) machine(p,x+1,y+layer,z+1,ItemList.Hatch_Output_LV,ForgeDirection.EAST);
         p.inventory.mainInventory[1]=new ItemStack(GregTechAPI.sBlockCasings4,64,1);
+        require(new Settings(terminal).buildMode == Settings.BuildMode.SMART, "default smart mode");
+        require(container.enchantItem(p,17) && new Settings(terminal).buildMode == Settings.BuildMode.FAST,
+            "fast mode");
+        require(container.enchantItem(p,17) && new Settings(terminal).buildMode == Settings.BuildMode.PRECISE,
+            "precise mode");
         use(p,x,y,z,false);
         use(p,x,y,z,true);
         int budget = ConfigurationHandler.INSTANCE.getAutoPlaceBudget();
@@ -1114,6 +1199,8 @@ public class TerminalValidation {
             require(64 - p.inventory.mainInventory[1].stackSize == first, "tower respects native StructureLib cooldown");
         }
         for (int remaining = 41 - first; remaining > 0; remaining -= budget) use(p, x, y, z, true);
+        require(container.enchantItem(p,17) && new Settings(terminal).buildMode == Settings.BuildMode.SMART,
+            "return to smart mode");
         log("PASS tower honors native StructureLib budget and cooldown");
         IGregTechTileEntity gt=(IGregTechTileEntity)w.getTileEntity(x,y,z);
         require(((MTEDistillationTower)gt.getMetaTileEntity()).checkStructure(true,gt),"6-storey distillation tower formed");

@@ -27,6 +27,9 @@ public final class Settings {
     private static final String DISMANTLE_TAG = "Dismantle";
     private static final String AE_TAG = "UseAE";
     static final String LINK_TAG = "MENetwork";
+    public enum BuildMode { SMART, FAST, PRECISE }
+    private static final String BUILD_TAG = "BuildMode";
+    public final BuildMode buildMode;
     public final int coil;
     public final int repeat;
     public final boolean shellOnly;
@@ -37,6 +40,8 @@ public final class Settings {
 
     public Settings(ItemStack stack) {
         NBTTagCompound data = stack.getTagCompound();
+        int mode = data == null ? 0 : data.getInteger(BUILD_TAG);
+        buildMode = mode == 1 ? BuildMode.FAST : mode == 2 ? BuildMode.PRECISE : BuildMode.SMART;
         coil = clamp(channel(stack, COIL) - 1, 0, HeatingCoilLevel.getMaxTier());
         repeat = clamp(data == null ? 1 : data.getInteger(REPEAT_TAG), 1, MAX_REPEAT);
         shellOnly = channel(stack, HATCH) == 0;
@@ -89,6 +94,9 @@ public final class Settings {
             case 6: changeRepeat(stack, -10); break;
             case 7: changeRepeat(stack, 10); break;
             case 8: data(stack).setBoolean(AE_TAG, !useAE); break;
+            case 17:
+                data(stack).setInteger(BUILD_TAG, (buildMode.ordinal() + 1) % BuildMode.values().length);
+                break;
             case 9:
                 data(stack).setBoolean(DISMANTLE_TAG, !dismantle);
                 if (!dismantle) data(stack).removeTag(REPLACE_TAG);

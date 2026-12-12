@@ -37,8 +37,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private static final int FOOTER_HEIGHT = 14, FOOTER_BOTTOM = 12;
     private static final int FOOTER_Y = HEIGHT - FOOTER_BOTTOM - FOOTER_HEIGHT;
     private static final int RESULT_ROWS = 9;
-    private static final int COIL_Y = 42, GLASS_Y = 80, REPEAT_Y = 118;
-    private static final int SHELL_Y = 153, REPLACE_Y = 177, AE_Y = 201, DISMANTLE_Y = 225;
+    private static final int COIL_Y = 35, GLASS_Y = 66, REPEAT_Y = 97;
+    private static final int MODE_Y = 129, SHELL_Y = 153, REPLACE_Y = 177, AE_Y = 201, DISMANTLE_Y = 225;
     private static final int TOGGLE_HEIGHT = 19;
     private static final int FIRST_RESULT = 40;
     private static final int OTHER = 12, BACK = 13, UP = 14, DOWN = 15, APPLY = 16;
@@ -84,6 +84,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
             button(GLASS, PRIMARY_X, GLASS_Y, right - PRIMARY_X, CHOICE_HEIGHT, "");
             button(2, PRIMARY_X, REPEAT_Y, 20, 18, "-");
             button(3, right - 20, REPEAT_Y, 20, 18, "+");
+            button(17, right - 72, MODE_Y, 72, TOGGLE_HEIGHT, "");
             button(4, right - 72, SHELL_Y, 72, TOGGLE_HEIGHT, "");
             button(5, right - 72, REPLACE_Y, 72, TOGGLE_HEIGHT, "");
             button(8, right - 72, AE_Y, 72, TOGGLE_HEIGHT, "");
@@ -349,6 +350,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     drawHoveringText(java.util.Collections.singletonList(glassLabel()), mx, my, fontRendererObj);
                 } else if (y >= REPEAT_Y && y < REPEAT_Y + 18) {
                     drawHoveringText(java.util.Collections.singletonList(tr("repeatHint")), mx, my, fontRendererObj);
+                } else if (y >= MODE_Y && y < MODE_Y + TOGGLE_HEIGHT) {
+                    drawHoveringText(Arrays.asList(tr("modeHelp" + new Settings(held()).buildMode), tr("stopHelp")),
+                        mx, my, fontRendererObj);
                 } else if (y >= AE_Y && y < AE_Y + TOGGLE_HEIGHT) {
                     drawHoveringText(java.util.Collections.singletonList(tr("aeHelp")), mx, my, fontRendererObj);
                 } else if (y >= DISMANTLE_Y && y < DISMANTLE_Y + TOGGLE_HEIGHT) {
@@ -431,6 +435,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
             line(tr("coil"), PADDING, COIL_Y + 8);
             line(tr("glass"), PADDING, GLASS_Y + 8);
             line(tr("repeat"), PADDING, REPEAT_Y + 5);
+            line(tr("mode"), PADDING, MODE_Y + 5);
             line(tr("shell"), PADDING, SHELL_Y + 5);
             line(tr("replace"), PADDING, REPLACE_Y + 5);
             line(tr("ae"), PADDING, AE_Y + 5);
@@ -456,6 +461,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
                         break;
                     case 2: button.enabled = height > 0 || length > 0 || state.repeat > 1; break;
                     case 3: button.enabled = height > 0 || length > 0 || state.repeat < Settings.MAX_REPEAT; break;
+                    case 17: button.displayString = tr("mode" + state.buildMode); break;
                     case 4: button.displayString = tr(state.shellOnly ? "on" : "off"); break;
                     case 5: button.displayString = tr(state.replaceBlocks ? "on" : "off"); break;
                     case 8: button.displayString = tr(!state.useAE ? "off" : state.hasMELink ? "on" : "aeNoLink"); break;

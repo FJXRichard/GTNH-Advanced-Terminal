@@ -17,6 +17,6 @@ public final class TerminalMixins implements ILateMixinLoader {
     @Override
     public List<String> getMixins(Set<String> loadedMods) {
         return Arrays.asList("StructureDefinitionMixin", "StructureUtilityAccessor", "StructureCheckerMixin",
-            "ConstructableCooldownAccessor");
+            "ConstructableCooldownAccessor", "SurvivalWalkerMixin");
     }
 }
