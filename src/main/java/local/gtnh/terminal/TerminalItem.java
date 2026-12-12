@@ -9,7 +9,6 @@ import com.gtnewhorizon.structurelib.alignment.constructable.IConstructableProvi
 import com.gtnewhorizon.structurelib.alignment.constructable.ISurvivalConstructable;
 import com.gtnewhorizon.structurelib.item.ItemConstructableTrigger;
 import com.gtnewhorizon.structurelib.structure.IItemSource;
-import com.gtnewhorizon.structurelib.structure.ISurvivalBuildEnvironment;
 import com.gtnewhorizon.structurelib.util.InventoryIterable;
 import com.gtnewhorizon.structurelib.util.InventoryUtility;
 import gregtech.api.GregTechAPI;
@@ -118,7 +117,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
                 return true;
             }
             ConstructableCooldownAccessor.terminalRecordUse(actor);
-            if (settings.buildMode != Settings.BuildMode.PRECISE) {
+            if (settings.buildMode != Settings.BuildMode.PRECISE || !settings.shellOnly || !ShellPlan.supports(target)) {
                 ConstructionJobs.start(actor, stack, target, tile, side, trigger, settings, me);
                 return true;
             }
@@ -148,25 +147,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             return true;
         }
-        if (!(target instanceof ISurvivalConstructable)) {
-            say(player, "previewOnly");
-            return true;
-        }
-        IItemSource inventory = me == null ? backpack(player) : me;
-        IItemSource source = settings.shellOnly
-            ? (filter, simulate, count) -> inventory.take(s -> !isHatch(s) && filter.test(s), simulate, count)
-            : inventory;
-        int placed;
-        try {
-            placed = ((ISurvivalConstructable) target).survivalConstruct(trigger, budget,
-                ISurvivalBuildEnvironment.create(source, actor));
-        } finally {
-            if (me == null) syncConstructionInventory(actor);
-        }
-        if (placed > 0) say(actor, ConstructionStatus.complete(target, tile, trigger, actor, settings.shellOnly)
-            ? "constructionDone" : "nativePlaced", placed);
-        else say(actor, placed == -1 && ConstructionStatus.complete(target, tile, trigger, actor, settings.shellOnly)
-            ? "nativeDone" : placed == -2 ? "previewOnly" : "nativePending");
+        say(actor, "previewOnly");
         return true;
     }
     static void syncConstructionInventory(EntityPlayerMP actor) {

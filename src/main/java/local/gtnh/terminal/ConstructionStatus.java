@@ -14,6 +14,11 @@ import net.minecraft.world.World;
 final class ConstructionStatus {
     static boolean complete(IConstructable target, TileEntity controller, ItemStack trigger, EntityPlayerMP actor,
         boolean shellOnly) {
+        return scan(target, controller, trigger, actor, shellOnly, null);
+    }
+
+    static boolean scan(IConstructable target, TileEntity controller, ItemStack trigger, EntityPlayerMP actor,
+            boolean shellOnly, FluidConstruction fluids) {
         World world = controller.getWorldObj();
         AutoPlaceEnvironment environment = AutoPlaceEnvironment.fromLegacy(
             (filter, simulate, count) -> Collections.emptyMap(), actor, message -> {});
@@ -23,6 +28,13 @@ final class ConstructionStatus {
             if (!world.blockExists(x, y, z)) {
                 pending[0] = true;
                 return;
+            }
+            if (fluids != null) {
+                net.minecraftforge.fluids.Fluid fluid = FluidElements.fluid(element);
+                if (fluid != null) {
+                    pending[0] = !fluids.inspect(fluid,x,y,z);
+                    return;
+                }
             }
             if (element == StructureUtility.isAir()) {
                 pending[0] = !world.isAirBlock(x, y, z);

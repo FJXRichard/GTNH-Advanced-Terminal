@@ -58,11 +58,16 @@ public final class ConstructionJobs {
         }
     }
 
-    // Yield only after a successful placement. A long prefix of already-built blocks
-    // must never cause a zero-progress retry. Other tools do not set this context.
+    // Optional pool cells must not be processed as ordinary ItemBlocks.
+    public static boolean deferFluid(Object machine, com.gtnewhorizon.structurelib.structure.IStructureElement<?> element) {
+        Job job = active.get();
+        return job != null && machine == job.target && FluidElements.fluid(element) != null;
+    }
+
+    // Yield only after a successful placement so a long prefix cannot stall the job.
     public static boolean shouldYield(Object machine, int built) {
         Job job = active.get();
-        if (job == null || machine != job.target || built <= 0) return false;
+        if (job == null || machine != job.target || built <= 0 || job.deadline == 0) return false;
         long now = System.nanoTime();
         if (!job.startedPlacing) {
             job.startedPlacing = true;
@@ -127,10 +132,13 @@ public final class ConstructionJobs {
         boolean run(MeMaterials me) {
             startedPlacing = false;
             boolean fast = settings.buildMode == Settings.BuildMode.FAST;
-            deadline = System.nanoTime() + (fast ? FAST_NS : SMART_NS);
+            boolean precise = settings.buildMode == Settings.BuildMode.PRECISE;
+            int budget = precise ? com.gtnewhorizon.structurelib.ConfigurationHandler.INSTANCE.getAutoPlaceBudget()
+                : fast ? 65536 : 4096;
+            deadline = precise ? 0 : System.nanoTime() + (fast ? FAST_NS : SMART_NS);
             try {
                 IItemSource inventory = me == null ? TerminalItem.backpack(actor) : me;
-                if (me != null) me.beginBatch();
+                if (me != null && !precise) me.beginBatch();
                 // These two fixed layouts have fewer than 110 cells, including the tallest tower.
                 if (settings.shellOnly && ShellPlan.supports(target)) {
                     ShellPlan plan = new ShellPlan(actor, tile, settings);
@@ -142,21 +150,39 @@ public final class ConstructionJobs {
                 active.set(this);
                 int placed;
                 try {
-                    placed = ((ISurvivalConstructable)target).survivalConstruct(trigger.copy(), fast ? 65536 : 4096,
+                    placed = ((ISurvivalConstructable)target).survivalConstruct(trigger.copy(), budget,
                         ISurvivalBuildEnvironment.create(source, actor));
                 } finally {
                     active.remove();
                 }
-                if (placed > 0) {
+                if (placed > 0 && !precise) {
                     total += placed;
                     if (++rounds % 20 == 0 || rounds == 1) TerminalItem.say(actor, "buildProgress", total);
                     return true;
                 }
-                if (placed == -2) TerminalItem.say(actor, "previewOnly");
-                else if (ConstructionStatus.complete(target, tile, trigger, actor, settings.shellOnly)) {
-                    if (total == 0) TerminalItem.say(actor, "nativeDone");
-                    else TerminalItem.say(actor, "constructionDone", total);
-                } else TerminalItem.say(actor, "buildPending", total);
+                if (placed == -2) {
+                    TerminalItem.say(actor, "previewOnly");
+                    return false;
+                }
+                total += Math.max(0, placed);
+                FluidConstruction fluids = new FluidConstruction(actor,me);
+                boolean solid = ConstructionStatus.scan(target,tile,trigger,actor,settings.shellOnly,fluids);
+                if (solid) {
+                    boolean done = fluids.fill(budget - Math.max(0,placed),deadline);
+                    total += fluids.placed;
+                    if (fluids.stopped) return false;
+                    if (done) {
+                        if (total == 0) TerminalItem.say(actor, "nativeDone");
+                        else TerminalItem.say(actor, "constructionDone", total);
+                        return false;
+                    }
+                    if (!precise && fluids.placed > 0) {
+                        if (++rounds % 20 == 0 || rounds == 1) TerminalItem.say(actor, "buildProgress", total);
+                        return true;
+                    }
+                }
+                if (precise && total > 0) TerminalItem.say(actor, "nativePlaced", total);
+                else TerminalItem.say(actor, "buildPending", total);
                 return false;
             } catch (RuntimeException failure) {
                 failed(failure);

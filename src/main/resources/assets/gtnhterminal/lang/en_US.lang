@@ -92,3 +92,5 @@ terminal.stopHelp=Sneak-use the controller again or switch items to stop.
 terminal.buildProgress=Placed %s blocks. Sneak-use the controller again to stop.
 terminal.buildStopped=Construction stopped. Placed blocks remain.
 terminal.buildPending=Placed %s blocks. Check materials, hatches and obstructions.
+terminal.fluidMissing=Missing %s. Supply another %s L and build again.
+terminal.fluidBlocked=Cannot place fluid at (%s, %s, %s). Check permissions, dimension and supply.

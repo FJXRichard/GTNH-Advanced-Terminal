@@ -19,6 +19,10 @@ import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.storage.IMEMonitor;
 import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.data.IAEFluidStack;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.world.BlockEvent;
+import net.minecraftforge.fluids.Fluid;
 import com.gtnewhorizon.structurelib.ConfigurationHandler;
 import com.gtnewhorizon.structurelib.alignment.constructable.ConstructableUtility;
 import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
@@ -851,6 +855,7 @@ public class TerminalValidation {
         require(++forgeTicks < 400, "forge stalled, remaining " + left);
         if (left != 0) return;
         if (!testingFast && forgeSettled) {
+            if (constructionPending()) return;
             beginSmartForge(player);
             canceledLeft = backpackCount(player, new ItemStack(GregTechAPI.sBlockCasings5,1,meta));
             require(canceledLeft > 0 && canceledLeft < 2112, "cancel fixture must have work in progress");
@@ -860,6 +865,7 @@ public class TerminalValidation {
             forgeTicks = -5;
             return;
         }
+        if (testingFast && constructionPending()) return;
         long elapsed = (System.nanoTime() - forgeStart) / 1000000;
         require(countVolume(player.worldObj, towerX+12, towerY+65, towerZ, 35, GregTechAPI.sBlockCasings5,meta) == 2112,
             "smart forge places all 2112 coils");
@@ -876,6 +882,14 @@ public class TerminalValidation {
         stage = 17;
     }
 
+    private static boolean constructionPending() {
+        try {
+            Field field = local.gtnh.terminal.ConstructionJobs.class.getDeclaredField("queue");
+            field.setAccessible(true);
+            return !((java.util.Deque<?>)field.get(null)).isEmpty();
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+    }
+
     private void setupME(EntityPlayerMP player) {
         aeX = towerX + 10;
         World world = player.worldObj;
@@ -887,6 +901,102 @@ public class TerminalValidation {
         world.setBlock(aeX + 3, towerY, towerZ, power, 0, 3);
         IInventory cells = (IInventory) world.getTileEntity(aeX + 2, towerY, towerZ);
         cells.setInventorySlotContents(0, AEApi.instance().definitions().items().cell1k().maybeStack(1).get());
+        try {
+            net.minecraft.item.Item cell = (net.minecraft.item.Item) Class.forName("com.glodblock.github.loader.ItemAndBlockHolder")
+                .getField("CELL64K").get(null);
+            int slot = 1;
+            for (IAEFluidStack sample : new IAEFluidStack[]{liquid(FluidRegistry.WATER,3500),liquid(FluidRegistry.LAVA,3700)}) {
+                ItemStack stack = new ItemStack(cell);
+                appeng.api.storage.IMEInventoryHandler<IAEFluidStack> handler =
+                    AEApi.instance().registries().cell().getCellInventory(stack,null,sample.getStackType());
+                IAEFluidStack rest = handler.injectItems(sample,Actionable.MODULATE,new PlayerSource(player,null));
+                require(rest == null || rest.getStackSize() == 0, "fill offline cell " + sample + " remainder=" + rest);
+                cells.setInventorySlotContents(slot++,stack);
+            }
+        } catch (ReflectiveOperationException e) { throw new AssertionError("AE2FC storage cell", e); }
+    }
+
+    public static final class VetoFluid {
+        boolean fired;
+        @SubscribeEvent
+        public void veto(BlockEvent.PlaceEvent event) {
+            if (event.world.getBlock(event.x,event.y,event.z) == Blocks.water
+                    || event.world.getBlock(event.x,event.y,event.z) == Blocks.lava) {
+                fired = true;
+                event.setCanceled(true);
+            }
+        }
+    }
+
+    private static IAEFluidStack liquid(Fluid fluid,int amount) {
+        return AEApi.instance().storage().createFluidStack(new FluidStack(fluid,amount));
+    }
+
+    private static long liquidLeft(IMEMonitor<IAEFluidStack> tank,PlayerSource source,Fluid fluid) {
+        IAEFluidStack remaining = tank.extractItems(liquid(fluid,100000),Actionable.SIMULATE,source);
+        return remaining == null ? 0 : remaining.getStackSize();
+    }
+
+    private void checkFluidBuild(EntityPlayerMP p, IMEMonitor<IAEFluidStack> tank, PlayerSource source) {
+        int x = aeX, y = towerY - 32, z = towerZ;
+        World w = p.worldObj;
+        ItemStack[] inventory = p.inventory.mainInventory;
+        ItemStack[] saved = inventory.clone();
+        Arrays.fill(inventory,null);
+        inventory[0] = saved[0].copy();
+        Container menu = new TerminalContainer(p);
+        require(menu.enchantItem(p,17) && menu.enchantItem(p,17), "precise fluid test");
+        ItemStack plate = Arrays.stream(GregTechAPI.METATILEENTITIES)
+            .filter(m -> m != null && m.getClass().getSimpleName().equals("MTEIndustrialRockBreaker"))
+            .findFirst().get().getStackForm(1);
+        require(((ItemBlock)plate.getItem()).placeBlockAt(plate,p,w,x,y,z,1,.5f,.5f,.5f,plate.getItemDamage()),
+            "rock breaker controller");
+        IGregTechTileEntity controller = (IGregTechTileEntity)w.getTileEntity(x,y,z);
+        controller.setFrontFacing(ForgeDirection.NORTH);
+        IConstructable machine = (IConstructable)controller.getMetaTileEntity();
+        machine.construct(new ItemStack(AdvancedTerminal.ITEM),false);
+        clearPools(w,x,y,z);
+        log("ME before fluid test: water=" + liquidLeft(tank,source,FluidRegistry.WATER) + " lava="
+            + liquidLeft(tank,source,FluidRegistry.LAVA));
+        require(liquidLeft(tank,source,FluidRegistry.WATER)==3500 && liquidLeft(tank,source,FluidRegistry.LAVA)==3700,
+            "read water and lava from prefilled ME cells");
+        inventory[1] = new ItemStack(Items.water_bucket);
+        VetoFluid veto = new VetoFluid();
+        MinecraftForge.EVENT_BUS.register(veto);
+        try { use(p,x,y,z,true); } finally { MinecraftForge.EVENT_BUS.unregister(veto); }
+        require(veto.fired && countNear(w,x,y,z,Blocks.water,0) + countNear(w,x,y,z,Blocks.lava,0) == 0
+            && liquidLeft(tank,source,FluidRegistry.WATER)==3500 && liquidLeft(tank,source,FluidRegistry.LAVA)==3700,
+            "veto must roll back source and leave ME untouched, fired=" + veto.fired);
+        use(p,x,y,z,true);
+        use(p,x,y,z,true);
+        require(countNear(w,x,y,z,Blocks.water,0)==3 && countNear(w,x,y,z,Blocks.lava,0)==3
+            && liquidLeft(tank,source,FluidRegistry.WATER)==500 && liquidLeft(tank,source,FluidRegistry.LAVA)==700,
+            "ME 3 water + 3 lava sources and idempotence");
+        clearPools(w,x,y,z);
+        use(p,x,y,z,true);
+        require(liquidLeft(tank,source,FluidRegistry.WATER)==500 && liquidLeft(tank,source,FluidRegistry.LAVA)==700
+            && inventory[1].getItem()==Items.water_bucket && countNear(w,x,y,z,Blocks.water,0)==0,
+            "partial ME bucket never drains or uses backpack");
+        require(menu.enchantItem(p,8) && menu.enchantItem(p,17) && menu.enchantItem(p,17), "fast backpack mode");
+        inventory[2] = ItemList.Cell_Water.get(2);
+        inventory[3] = new ItemStack(Items.lava_bucket);
+        inventory[4] = ItemList.Cell_Lava.get(2);
+        use(p,x,y,z,true);
+        log("backpack water=" + countNear(w,x,y,z,Blocks.water,0) + " lava=" + countNear(w,x,y,z,Blocks.lava,0)
+            + " buckets=" + backpackCount(p,new ItemStack(Items.bucket)) + " cells=" + backpackCount(p,ItemList.Cell_Empty.get(1)));
+        require(countNear(w,x,y,z,Blocks.water,0)==3 && countNear(w,x,y,z,Blocks.lava,0)==3
+            && backpackCount(p,new ItemStack(Items.bucket))==2 && backpackCount(p,ItemList.Cell_Empty.get(1))==4,
+            "backpack buckets and stacked cells return 2 buckets, 4 cells");
+        System.arraycopy(saved,0,inventory,0,saved.length);
+        log("PASS industrial rock breaker: ME water/lava, Forge veto, idempotence, shortage, buckets and stacked GT cells");
+    }
+
+    private static void clearPools(World w,int x,int y,int z) {
+        for (int i=-4;i<=4;i++) for (int j=-3;j<=3;j++) for (int k=-4;k<=4;k++) {
+            Block b = w.getBlock(x+i,y+j,z+k);
+            if (b == Blocks.water || b == Blocks.lava || b == Blocks.flowing_water || b == Blocks.flowing_lava)
+                w.setBlock(x+i,y+j,z+k,Blocks.air,0,2);
+        }
     }
 
     private void exerciseME(EntityPlayerMP player) {
@@ -910,6 +1020,7 @@ public class TerminalValidation {
         use(player, aeX + 2, y, z, true);
         require(new Settings(player.getHeldItem()).hasMELink, "sneak-use binds the drive");
 
+        checkFluidBuild(player,storage.getFluidInventory(),actor);
         ItemStack casings = new ItemStack(GregTechAPI.sBlockCasings1, 16, 11);
         fillME(items, actor, casings, 27);
         fillME(items, actor, oldCoil, 16);

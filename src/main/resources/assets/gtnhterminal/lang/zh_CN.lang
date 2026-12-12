@@ -111,3 +111,5 @@ terminal.stopHelp=连续建造时再次潜行右键控制器或切换物品可�
 terminal.buildProgress=已放置 %s 个方块。再次潜行右键控制器可停止。
 terminal.buildStopped=建造已停止，已放置的方块保留。
 terminal.buildPending=已放置 %s 个方块，无法继续。请检查材料、仓室和占用位置。
+terminal.fluidMissing=结构缺少 %s，仍需 %s L。请补充流体后再次建造。
+terminal.fluidBlocked=无法在 (%s, %s, %s) 放置流体。请检查放置权限、维度和供液。

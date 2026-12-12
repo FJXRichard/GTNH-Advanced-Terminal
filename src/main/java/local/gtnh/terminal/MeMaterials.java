@@ -17,6 +17,9 @@ import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.storage.IMEMonitor;
 import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.data.IAEFluidStack;
+import net.minecraftforge.fluids.Fluid;
+import net.minecraftforge.fluids.FluidStack;
 import com.gtnewhorizon.structurelib.structure.IItemSource;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
@@ -31,15 +34,30 @@ final class MeMaterials implements IItemSource {
 
     private final IMEMonitor<IAEItemStack> items;
     private final PlayerSource source;
+    private final IStorageGrid storage;
 
     private final boolean canReturn;
     private boolean batching;
     private ItemStack reserve;
 
-    private MeMaterials(IMEMonitor<IAEItemStack> items, EntityPlayerMP player, boolean canReturn) {
+    private MeMaterials(IStorageGrid storage, IMEMonitor<IAEItemStack> items, EntityPlayerMP player, boolean canReturn) {
         this.canReturn = canReturn;
+        this.storage = storage;
         this.items = items;
         source = new PlayerSource(player, null);
+    }
+
+    // Only charge after Forge accepts the tentative placement. A storage provider
+    // may still return less than simulated, e.g. when power runs out mid-transfer.
+    int fluidAmount(Fluid fluid, int requested, boolean simulate) {
+        IMEMonitor<IAEFluidStack> tank = storage.getFluidInventory();
+        if (tank == null) return 0;
+        IAEFluidStack request = AEApi.instance().storage().createFluidStack(new FluidStack(fluid, requested));
+        IAEFluidStack output = tank.extractItems(request, action(simulate), source);
+        if (output == null) return 0;
+        if (simulate || output.getStackSize() == requested) return (int) output.getStackSize();
+        IAEFluidStack remainder = canReturn ? tank.injectItems(output, Actionable.MODULATE, source) : output;
+        return remainder == null ? 0 : (int) remainder.getStackSize();
     }
 
     static void bind(ItemStack terminal, EntityPlayerMP player, TileEntity tile, int side) {
@@ -109,7 +127,7 @@ final class MeMaterials implements IItemSource {
             if (access != Access.RECOVER) TerminalItem.say(player, "aeOffline");
             return null;
         }
-        return new MeMaterials(items, player, inject);
+        return new MeMaterials(storage, items, player, inject);
     }
 
     @Override
