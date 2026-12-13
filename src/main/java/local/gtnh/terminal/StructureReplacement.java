@@ -38,7 +38,7 @@ public final class StructureReplacement {
     private StructureReplacement(IConstructable target, TileEntity controller, EntityPlayerMP actor, MeMaterials me) {
         this.target = target;
         world = controller.getWorldObj();
-        IItemSource source = me == null ? TerminalItem.backpack(actor) : me;
+        IItemSource source = TerminalItem.materials(actor, me);
         environment = AutoPlaceEnvironment.fromLegacy(
             (filter, simulate, count) -> source.take(filter, true, count), actor, chat -> {});
     }
@@ -189,8 +189,8 @@ public final class StructureReplacement {
         ItemStack meSupply = null;
         if (me != null) {
             meSupply = me.takeOne(replacement, true) ? replacement : me.takeOne(s -> supplies(s, replacement), true);
-            if (meSupply == null) return Failure.MATERIALS;
-        } else {
+        }
+        if (meSupply == null) {
             for (int slot = 0; slot < inventory.length; slot++) {
                 ItemStack stack = inventory[slot];
                 if (supplies(stack, replacement) && (source < 0 || stack.stackSize == 1)) source = slot;
@@ -213,7 +213,7 @@ public final class StructureReplacement {
         boolean allowed = !ForgeEventFactory.onPlayerBlockPlace(actor, snapshot, ForgeDirection.UP).isCanceled()
             && world.getBlock(x, y, z) == swap.newBlock && world.getBlockMetadata(x, y, z) == swap.newMeta;
         Failure failure = allowed ? null : Failure.WORLD;
-        if (allowed && me != null) {
+        if (allowed && meSupply != null) {
             if (!me.exchange(meSupply, refund)) failure = Failure.NETWORK;
         }
         else if (allowed) {

@@ -137,7 +137,7 @@ public final class ConstructionJobs {
                 : fast ? 65536 : 4096;
             deadline = precise ? 0 : System.nanoTime() + (fast ? FAST_NS : SMART_NS);
             try {
-                IItemSource inventory = me == null ? TerminalItem.backpack(actor) : me;
+                IItemSource inventory = TerminalItem.materials(actor, me);
                 if (me != null && !precise) me.beginBatch();
                 // These two fixed layouts have fewer than 110 cells, including the tallest tower.
                 if (settings.shellOnly && ShellPlan.supports(target)) {
@@ -188,8 +188,8 @@ public final class ConstructionJobs {
                 failed(failure);
                 return false;
             } finally {
-                if (me == null) TerminalItem.syncConstructionInventory(actor);
-                else me.endBatch();
+                if (me != null) me.endBatch();
+                TerminalItem.syncConstructionInventory(actor);
             }
         }
     }

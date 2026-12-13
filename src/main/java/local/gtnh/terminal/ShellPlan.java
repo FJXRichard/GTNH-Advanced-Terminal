@@ -105,13 +105,11 @@ final class ShellPlan {
         ItemStack example = new ItemStack(block,1,meta);
         int needed = 0, have = 0;
         for (Cell cell : cells) if (cell.block == block && cell.meta == meta) needed++;
-        if (me != null) {
-            have = me.extract(example, Integer.MAX_VALUE, true);
-        } else {
-            for (int slot = 0; slot < actor.inventory.getSizeInventory(); slot++) {
-                ItemStack stack = actor.inventory.getStackInSlot(slot);
-                if (stack != null && stack.isItemEqual(example) && ItemStack.areItemStackTagsEqual(stack, example)) have += stack.stackSize;
-            }
+        if (me != null) have = me.extract(example, Integer.MAX_VALUE, true);
+        for (int slot = 0; slot < actor.inventory.getSizeInventory(); slot++) {
+            ItemStack stack = actor.inventory.getStackInSlot(slot);
+            if (stack != null && stack.isItemEqual(example) && ItemStack.areItemStackTagsEqual(stack, example))
+                have = (int)Math.min(Integer.MAX_VALUE, (long)have + stack.stackSize);
         }
         TerminalItem.say(actor, me == null ? "bill" : "aeBill", example.func_151000_E(), needed, have, Math.max(0, needed-have));
     }

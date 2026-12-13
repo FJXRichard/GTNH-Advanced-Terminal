@@ -131,9 +131,9 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             if (settings.shellOnly) {
                 try {
-                    plan.build(me == null ? backpack(actor) : me, creative ? Integer.MAX_VALUE : budget);
+                    plan.build(materials(actor, me), creative ? Integer.MAX_VALUE : budget);
                 } finally {
-                    if (me == null && !actor.capabilities.isCreativeMode) syncConstructionInventory(actor);
+                    if (!actor.capabilities.isCreativeMode) syncConstructionInventory(actor);
                 }
                 return true;
             }
@@ -155,6 +155,26 @@ public final class TerminalItem extends ItemConstructableTrigger {
         // The vanilla block-use handler can suppress slot deltas while updating the container cache.
         actor.sendContainerToPlayer(actor.inventoryContainer);
     }
+    static IItemSource materials(EntityPlayer actor, MeMaterials me) {
+        IItemSource bag = backpack(actor);
+        if (me == null) return bag;
+        return new IItemSource() {
+            @Override public java.util.Map<ItemStack, Integer> take(java.util.function.Predicate<ItemStack> filter,
+                    boolean simulate, int count) {
+                java.util.Map<ItemStack, Integer> result = me.take(filter, simulate, count);
+                int left = count;
+                for (int amount : result.values()) left -= amount;
+                if (left > 0) bag.take(filter, simulate, left).forEach((stack, amount) ->
+                    result.merge(stack, amount, Integer::sum));
+                return result;
+            }
+
+            @Override public boolean takeOne(ItemStack stack, boolean simulate) {
+                return me.takeOne(stack, simulate) || bag.takeOne(stack, simulate);
+            }
+        };
+    }
+
     static IItemSource backpack(EntityPlayer actor) {
         InventoryIterable<?> slots = new InventoryIterable<>(actor.inventory);
         return (filter, simulate, count) -> InventoryUtility.takeFromInventory(slots, filter, simulate, count, false);

@@ -87,12 +87,11 @@ final class MeMaterials implements IItemSource {
             return null;
         }
         NBTTagCompound link = data.getCompoundTag(Settings.LINK_TAG);
-        if (link.getInteger("Dimension") != world.provider.dimensionId) {
-            if (access != Access.RECOVER) TerminalItem.say(player, "aeDimension");
-            return null;
-        }
+        // Only use the saved dimension. Never initialize a dimension or force-load its chunks.
+        int dimension = link.getInteger("Dimension");
+        if (dimension != world.provider.dimensionId) world = net.minecraftforge.common.DimensionManager.getWorld(dimension);
         int x = link.getInteger("X"), y = link.getInteger("Y"), z = link.getInteger("Z");
-        TileEntity tile = world.blockExists(x, y, z) ? world.getTileEntity(x, y, z) : null;
+        TileEntity tile = world != null && world.blockExists(x, y, z) ? world.getTileEntity(x, y, z) : null;
         return open(nodeAt(tile, ForgeDirection.getOrientation(link.getInteger("Side"))), player, access);
     }
 

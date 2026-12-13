@@ -1022,14 +1022,31 @@ public class TerminalValidation {
 
         checkFluidBuild(player,storage.getFluidInventory(),actor);
         ItemStack casings = new ItemStack(GregTechAPI.sBlockCasings1, 16, 11);
-        fillME(items, actor, casings, 27);
-        fillME(items, actor, oldCoil, 16);
+        player.inventory.mainInventory[3] = casings.copy();
+        fillME(items, actor, oldCoil, 14);
+        try {
+            World other = net.minecraftforge.common.DimensionManager.getWorld(-1);
+            require(other != null && other != world, "second dimension for link test");
+            Class<?> access = Class.forName("local.gtnh.terminal.MeMaterials$Access");
+            Method resolve = Class.forName("local.gtnh.terminal.MeMaterials").getDeclaredMethod("resolve",
+                ItemStack.class, World.class, EntityPlayerMP.class, access);
+            resolve.setAccessible(true);
+            Object take = Arrays.stream(access.getEnumConstants()).filter(a -> a.toString().equals("TAKE")).findFirst().get();
+            com.gtnewhorizon.structurelib.structure.IItemSource remote =
+                (com.gtnewhorizon.structurelib.structure.IItemSource)resolve.invoke(null,player.getHeldItem(),other,player,take);
+            require(remote != null && remote.takeOne(oldCoil,true), "resolve overworld ME drive from Nether world");
+            ItemStack invalid = player.getHeldItem().copy();
+            invalid.getTagCompound().getCompoundTag("MENetwork").setInteger("Dimension",999999);
+            require(resolve.invoke(null,invalid,world,player,take) == null, "missing dimension cannot alias local drive");
+        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
         fillME(items, actor, newCoil, 15);
         use(player, aeX, y, z, true);
         require(count(world, aeX, y, z, GregTechAPI.sBlockCasings5, old) == 16
-            && stored(items, actor, oldCoil) == 0 && stored(items, actor, casings) == 11,
-            "one ME build consumes exactly 16 coils and returns 11 surplus casings");
-        require(player.inventory.mainInventory[2].stackSize == 4, "backpack stack intact after ME build");
+            && stored(items, actor, oldCoil) == 0 && stored(items, actor, casings) == 0
+            && player.inventory.mainInventory[3] == null && player.inventory.mainInventory[2].stackSize == 2
+            && count(world,aeX,y,z,GregTechAPI.sBlockCasings1,11)==16, "mixed material accounting");
+        log("PASS cross-dimension ME lookup, unloaded dimension rejection, 16 backpack casings, 14 ME + 2 backpack coils");
+        player.inventory.mainInventory[2].stackSize = 4;
 
         require(container.enchantItem(player, 1) && container.enchantItem(player, 5), "select nichrome replacement");
         use(player, aeX, y, z, true);
