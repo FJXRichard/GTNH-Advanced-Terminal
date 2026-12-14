@@ -18,6 +18,7 @@ import gregtech.common.blocks.BlockCasings5;
 import local.gtnh.terminal.AdvancedTerminal;
 import local.gtnh.terminal.ControllerProfile;
 import local.gtnh.terminal.Settings;
+import local.gtnh.terminal.StructureTiers;
 import local.gtnh.terminal.TerminalContainer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiTextField;
@@ -43,7 +44,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private static final int FIRST_RESULT = 40;
     private static final int OTHER = 12, BACK = 13, UP = 14, DOWN = 15, APPLY = 16;
     private static final int COIL = 10, GLASS = 11;
-    private enum Menu { MAIN, OTHER, MACHINE, GLASS_TIER, VALUES, NUMBER }
+    private enum Menu { MAIN, OTHER, MACHINE, TIERS, GLASS_TIER, VALUES, NUMBER }
     private Menu menu = Menu.MAIN;
     private Menu channelMenu = Menu.MAIN;
     private String channel;
@@ -127,7 +128,12 @@ public final class TerminalScreen extends TerminalPanelScreen {
         offset = 0;
         options.clear();
         if (isChannelList(view)) {
-            Iterable<String> keys = view == Menu.MACHINE ? ChannelCatalog.machineChannels(ControllerProfile.selected(held()))
+            ItemStack controller = ControllerProfile.selected(held());
+            if (view == Menu.MACHINE && !StructureTiers.choices(controller).isEmpty()) {
+                int selected = Math.max(1, Settings.channel(held(), ControllerProfile.TIER));
+                options.add(new Option(tr("structureTier") + "  ·  " + tierLabel(controller, selected), () -> open(Menu.TIERS)));
+            }
+            Iterable<String> keys = view == Menu.MACHINE ? ChannelCatalog.machineChannels(controller)
                 : ChannelCatalog.otherChannels(held());
             for (String key : keys) {
                 int selected = Settings.channel(held(), ChannelCatalog.nativeChannel(key));
@@ -140,6 +146,19 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     channelMenu = view;
                     if (Settings.GLASS.equals(key)) open(Menu.GLASS_TIER);
                     else openChannel(key, null);
+                }));
+            }
+        } else if (view == Menu.TIERS) {
+            ItemStack controller = ControllerProfile.selected(held());
+            for (int value : StructureTiers.choices(controller)) {
+                options.add(new Option(tierLabel(controller, value), () -> {
+                    if (!ItemStack.areItemStacksEqual(controller, ControllerProfile.selected(held()))) {
+                        open(Menu.MAIN);
+                        return;
+                    }
+                    channelMenu = Menu.MACHINE;
+                    channelPage = 0;
+                    select(ControllerProfile.TIER, value == 1 ? 0 : value);
                 }));
             }
         } else if (view == Menu.GLASS_TIER) {
@@ -161,6 +180,12 @@ public final class TerminalScreen extends TerminalPanelScreen {
         rebuild();
     }
 
+    private static String tierLabel(ItemStack controller, int value) {
+        String name = "T" + value;
+        if (ControllerProfile.steam(controller) && value <= 2) name += "  " + tr(value == 1 ? "lowPressure" : "highPressure");
+        return name;
+    }
+
     private void openChannel(String name, Integer tier) {
         channel = name;
         glassTier = tier;
@@ -169,6 +194,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     private void back() {
         switch (menu) {
+            case TIERS: open(Menu.MACHINE); break;
             case NUMBER: open(Menu.VALUES); break;
             case VALUES:
                 if (Settings.GLASS.equals(channel)) open(Menu.GLASS_TIER);
@@ -430,7 +456,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
         if (menu == Menu.MAIN) {
             drawPanelTitle(tr("title"));
             theme.field.drawFramed(mc, CONTROLLER_X, CONTROLLER_Y, CONTROLLER_SIZE, CONTROLLER_SIZE);
-            String controllerLabel = trim(tr("controllerSlot"), 64);
+            int tier = Settings.channel(held(), ControllerProfile.TIER);
+            String controllerLabel = tier > 1 ? "T" + tier : trim(tr("controllerSlot"), 64);
             line(controllerLabel, CONTROLLER_X - 6 - fontRendererObj.getStringWidth(controllerLabel), 12);
             line(tr("coil"), PADDING, COIL_Y + 8);
             line(tr("glass"), PADDING, GLASS_Y + 8);
@@ -493,6 +520,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private String channelLabel() {
+        if (menu == Menu.TIERS) return tr("structureTier");
         if (Settings.GLASS.equals(channel)) return tr("glass");
         if (Settings.COIL.equals(channel)) return tr("coil");
         if (ChannelCatalog.isFarmGroup(channel)) return tr("farmTier");

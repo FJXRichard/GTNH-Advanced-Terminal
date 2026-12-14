@@ -117,7 +117,7 @@ public final class Settings {
         data(stack).setInteger(REPEAT_TAG, clamp(repeat + delta, 1, MAX_REPEAT));
     }
 
-    ItemStack trigger(ItemStack held, IConstructable target) {
+    public ItemStack trigger(ItemStack held, IConstructable target) {
         ItemStack result = held.copy();
         ControllerProfile.clear(result);
         if (!HAS_MACHINE_CHANNELS) {
@@ -142,6 +142,17 @@ public final class Settings {
         applyRepeat(result, structure, HEIGHT, false);
         // The LINAC's UI advertises physical length, but its constructor uses a relative slice index.
         applyRepeat(result, structure, LENGTH, target instanceof MTELINAC);
+        int tier = channel(held, ControllerProfile.TIER);
+        if (tier > 1 && tier <= StructureTiers.MAX_INPUT && structure != null) {
+            MTEEnhancedMultiBlockBase<?> machine = (MTEEnhancedMultiBlockBase<?>) target;
+            ItemStack selected = ControllerProfile.selected(held);
+            if (selected != null && machine.getBaseMetaTileEntity() != null
+                && machine.getBaseMetaTileEntity().getMetaTileID() == selected.getItemDamage()
+                && StructureTiers.choices(selected).contains(tier)) {
+                StructureTiers.pinChannels(structure, result);
+                result.stackSize = tier;
+            }
+        }
         return result;
     }
 

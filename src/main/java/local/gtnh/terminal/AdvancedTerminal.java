@@ -15,7 +15,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.7.2",
+@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.8.0",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {

@@ -48,6 +48,7 @@ import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
 import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
 import local.gtnh.terminal.AdvancedTerminal;
 import local.gtnh.terminal.ControllerProfile;
+import local.gtnh.terminal.StructureTiers;
 import local.gtnh.terminal.Settings;
 import local.gtnh.terminal.TerminalContainer;
 import net.minecraft.block.Block;
@@ -105,6 +106,7 @@ public class TerminalValidation {
     private int fluidThemeIndex = -1;
     private volatile boolean controllerSynced;
     private volatile boolean controllerCleared;
+    private volatile boolean tierSynced;
     private static final String[] THEME_PACKS = {
         "", "Modernity-GTNH-UI-2.9.X-7693280.zip", "Modernity-Dark-test.zip", "Modernity-2.9.x-fa35a3d.zip"
     };
@@ -233,13 +235,17 @@ public class TerminalValidation {
             checkControllerSlot(mc);
             nextCapture(24);
         } else if (stage == 24 && captured && controllerSynced) {
+            selectSecondTier(mc);
+            clientTicks = 0;
+            stage = 34;
+        } else if (stage == 34 && tierSynced) {
             finishControllerSlot(mc);
             clientTicks = 0;
             stage = 30;
         } else if (stage == 30 && controllerCleared) {
             clickButton(mc, 11);
             nextCapture(13);
-        } else if ((stage == 24 || stage == 30) && ++clientTicks > 240) {
+        } else if ((stage == 24 || stage == 30 || stage == 34) && ++clientTicks > 240) {
             write("FAIL controller slot change did not synchronize to server");
             stage = -1;
         } else if (stage == 13 && captured) {
@@ -460,7 +466,7 @@ public class TerminalValidation {
         clickButton(mc, 13);
     }
 
-    private void finishControllerSlot(Minecraft mc) {
+    private void selectSecondTier(Minecraft mc) {
         GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
         int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
         click(mc, x, y);
@@ -469,9 +475,23 @@ public class TerminalValidation {
         clickButton(mc, 12);
         require(optionCount(mc.currentScreen) > 9, "other structures still opens the general list with a selected machine");
         clickButton(mc, 13);
+        ItemStack macerator = controllerNamed("MTEIndustrialMacerator");
+        require(dragToSlot(macerator.copy(), x, y) == null, "drop tiered controller");
+        clickButton(mc, 40);
+        require(optionCount(mc.currentScreen) == 2, "two structural choices");
+        clickButton(mc, 41);
+        require(Settings.channel(mc.thePlayer.getHeldItem(), ControllerProfile.TIER) == 2, "choose T2");
+        clickButton(mc, 13);
+    }
+
+    private void finishControllerSlot(Minecraft mc) {
+        GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
+        int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+        log("PASS selected tier synchronized to server");
         ItemStack tower = ItemList.MegaDistillationTower.get(1);
         ItemStack held = mc.thePlayer.getHeldItem();
         require(dragToSlot(tower.copy(), x, y) == null
+            && Settings.channel(held, ControllerProfile.TIER) == 0
             && ControllerProfile.selected(held).isItemEqual(tower)
             && ControllerProfile.channels(tower).contains(Settings.HEIGHT)
             && !ControllerProfile.channels(tower).contains(Settings.COIL)
@@ -652,6 +672,13 @@ public class TerminalValidation {
         }
         if (inventoryOnly) {
             constructionInventoryServer((EntityPlayerMP) e.player);
+            return;
+        }
+        if (stage == 34) {
+            ItemStack held = e.player.getHeldItem();
+            ItemStack selected = ControllerProfile.selected(held);
+            tierSynced = selected != null && selected.isItemEqual(controllerNamed("MTEIndustrialMacerator"))
+                && Settings.channel(held, ControllerProfile.TIER) == 2;
             return;
         }
         if (stage == 24 || stage == 30) {
@@ -1230,6 +1257,89 @@ public class TerminalValidation {
         IAEItemStack result = items.extractItems(request, Actionable.SIMULATE, actor);
         return result == null ? 0 : result.getStackSize();
     }
+    private static ItemStack controllerNamed(String name) {
+        for (int i = 0; i < GregTechAPI.METATILEENTITIES.length; i++) {
+            Object machine = GregTechAPI.METATILEENTITIES[i];
+            if (machine != null && machine.getClass().getSimpleName().equals(name))
+                return new ItemStack(GregTechAPI.sBlockMachines, 1, i);
+        }
+        throw new AssertionError(name);
+    }
+
+    private static void verifyTiers(EntityPlayerMP p, ItemStack terminal, int x, int y, int z) {
+        boolean valid = true;
+        for (String name : new String[]{"MTEIndustrialMacerator", "MTESteamMacerator", "MTESteamAlloySmelter",
+            "MTESteamCentrifuge", "MTESteamCompressor", "MTESteamForgeHammer", "MTESteamFurnaceMulti",
+            "MTESteamMixer", "MTESteamWasher", "MTESteamWaterPump"}) {
+            List<Integer> tiers = StructureTiers.choices(controllerNamed(name));
+            log(name + " inputs " + tiers);
+            valid &= tiers.equals(Arrays.asList(1, 2));
+        }
+        for (String name : new String[]{"MTEEndothermicFridge", "MTEBeamMirror", "MTEPCBCoolingTower",
+            "MTEPCBFactory", "MTESolarFactory", "MTENanoForge", "MTESpinmatron"}) {
+            List<Integer> tiers = StructureTiers.choices(controllerNamed(name));
+            log(name + " inputs " + tiers);
+            int max = name.equals("MTENanoForge") || name.equals("MTESpinmatron") ? 4
+                : name.equals("MTEPCBFactory") || name.equals("MTESolarFactory") ? 3 : 2;
+            valid &= tiers.equals(Arrays.asList(1, 2, 3, 4).subList(0, max));
+        }
+        require(valid, "projector tiers");
+        require(StructureTiers.choices(ItemList.Machine_Multi_BlastFurnace.get(1)).isEmpty()
+            && StructureTiers.choices(ItemList.Distillation_Tower.get(1)).isEmpty(), "coil and height separate");
+        ItemStack machine = controllerNamed("MTEIndustrialMacerator");
+        World world = p.worldObj;
+        clear(world, x, y, z + 1);
+        require(((ItemBlock)machine.getItem()).placeBlockAt(machine,p,world,x,y,z,1,.5f,.5f,.5f,machine.getItemDamage()),
+            "tiered controller placement");
+        IGregTechTileEntity tile = (IGregTechTileEntity) world.getTileEntity(x,y,z);
+        tile.setFrontFacing(ForgeDirection.NORTH);
+        IConstructable target = (IConstructable) tile.getMetaTileEntity();
+        ControllerProfile.select(terminal, machine);
+        Settings.setChannel(terminal, ControllerProfile.TIER, 2);
+        ItemStack projected = new Settings(terminal).trigger(terminal, target);
+        require(projected.stackSize == 2 && Settings.channel(projected, Settings.GLASS) == 1
+            && Settings.channel(projected, ControllerProfile.TIER) == 0, "master tier independent of glass");
+        p.capabilities.isCreativeMode = true;
+        use(p,x,y,z,true);
+        p.capabilities.isCreativeMode = false;
+        require(world.getBlock(x+2,y+1,z) == GregTechAPI.sBlockFrames, "T2 outer frame built");
+        Settings.setChannel(terminal, Settings.GLASS, 5);
+        projected = new Settings(terminal).trigger(terminal, target);
+        require(projected.stackSize == 2 && Settings.channel(projected, Settings.GLASS) == 5, "glass override");
+        Settings.setChannel(terminal, Settings.GLASS, 0);
+        ControllerProfile.select(terminal, controllerNamed("MTESteamMixer"));
+        Settings.setChannel(terminal, ControllerProfile.TIER, 2);
+        require(new Settings(terminal).trigger(terminal, target).stackSize == 1, "wrong controller ignored");
+        ControllerProfile.clear(terminal);
+        clear(world,x,y,z+1);
+        machine = controllerNamed("MTESteamMacerator");
+        require(((ItemBlock)machine.getItem()).placeBlockAt(machine,p,world,x,y,z,1,.5f,.5f,.5f,machine.getItemDamage()),
+            "steam controller placement");
+        tile = (IGregTechTileEntity) world.getTileEntity(x,y,z);
+        tile.setFrontFacing(ForgeDirection.NORTH);
+        ControllerProfile.select(terminal, machine);
+        Settings.setChannel(terminal, ControllerProfile.TIER, 2);
+        p.capabilities.isCreativeMode = true;
+        use(p,x,y,z,true);
+        p.capabilities.isCreativeMode = false;
+        require(world.getBlock(x+1,y,z) == GregTechAPI.sBlockFrames
+            && world.getBlockMetadata(x+1,y,z) == gregtech.api.enums.Materials.Steel.mMetaItemSubID
+            && world.getBlock(x,y+2,z+1) == GregTechAPI.sBlockCasings2 && world.getBlockMetadata(x,y+2,z+1) == 3,
+            "high-pressure frame and gearbox");
+        world.setBlockToAir(x,y+2,z+1);
+        p.inventory.mainInventory[1] = new ItemStack(GregTechAPI.sBlockCasings2, 1, 3);
+        Container modes = new TerminalContainer(p);
+        modes.enchantItem(p,17);
+        modes.enchantItem(p,17);
+        use(p,x,y,z,true);
+        require(world.getBlock(x,y+2,z+1) == GregTechAPI.sBlockCasings2 && world.getBlockMetadata(x,y+2,z+1) == 3
+            && p.inventory.mainInventory[1] == null, "survival restores high-pressure gearbox from bag");
+        modes.enchantItem(p,17);
+        ControllerProfile.clear(terminal);
+        clear(world,x,y-1,z+1);
+        log("PASS tier discovery, independent channels, controller scope and T2 construction");
+    }
+
     private void exercise(EntityPlayerMP p) {
         World w = p.worldObj;
         ItemStack terminal = new ItemStack(AdvancedTerminal.ITEM);
@@ -1244,6 +1354,7 @@ public class TerminalValidation {
         Settings settings = new Settings(terminal);
         require(settings.material()==HeatingCoilLevel.MV && settings.repeat==4 && settings.shellOnly,"settings saved");
         checkAssemblyLength(terminal);
+        verifyTiers(p, terminal, (int)Math.floor(p.posX), 150, (int)Math.floor(p.posZ));
         int x = (int)Math.floor(p.posX), z = (int)Math.floor(p.posZ), y = 140;
         w.setBlock(x,y,z,Blocks.stone);
         p.setPositionAndUpdate(x+0.5,y+1,z+0.5);
