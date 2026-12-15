@@ -25,8 +25,9 @@ public final class ConstructionJobs {
     private static final long FAST_NS = 35_000_000L;
 
     static void start(EntityPlayerMP actor, ItemStack stack, IConstructable target, TileEntity tile, int side,
-            ItemStack trigger, Settings settings, MeMaterials me) {
+            ItemStack trigger, Settings settings, MeMaterials me, net.minecraft.util.ChunkCoordinates anchor) {
         Job job = new Job(actor, stack, target, tile, side, trigger, settings);
+        job.anchor = anchor;
         if (job.run(me)) queue.addLast(job);
     }
 
@@ -87,6 +88,7 @@ public final class ConstructionJobs {
         final Settings settings;
         final int side, slot;
         final Object facing;
+        net.minecraft.util.ChunkCoordinates anchor;
         long deadline, total;
         int rounds;
         boolean startedPlacing;
@@ -113,7 +115,9 @@ public final class ConstructionJobs {
             int x = tile.xCoord, y = tile.yCoord, z = tile.zCoord;
             if (actor.worldObj != world || !actor.isEntityAlive() || actor.capabilities.isCreativeMode
                     || actor.inventory.currentItem != slot || !ItemStack.areItemStacksEqual(held, actor.getHeldItem())
-                    || actor.getDistanceSq(x + .5, y + .5, z + .5) > 64
+                    || (actor.getDistanceSq(x + .5, y + .5, z + .5) > 64 && (anchor == null
+                        || actor.getDistanceSq(anchor.posX+.5, anchor.posY+.5, anchor.posZ+.5)
+                            > Math.pow(AdvancedTerminal.projectionReach + 3, 2)))
                     || tile.isInvalid() || !world.blockExists(x,y,z) || world.getTileEntity(x,y,z) != tile
                     || TerminalItem.targetAt(tile) != target || facing != facing()
                     || !world.canMineBlock(actor,x,y,z) || !actor.canPlayerEdit(x,y,z,side,actor.getHeldItem())) {

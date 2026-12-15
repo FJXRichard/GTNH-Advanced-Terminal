@@ -38,6 +38,7 @@ final class ConstructionStatus {
             }
             if (element == StructureUtility.isAir()) {
                 pending[0] = !world.isAirBlock(x, y, z);
+                if (pending[0]) TerminalItem.say(actor, "blockedAt", x, y, z);
                 return;
             }
             BlocksToPlace choices = element.getBlocksToPlace(machine, world, x, y, z, chosen, environment);
@@ -50,6 +51,8 @@ final class ConstructionStatus {
             for (ItemStack stack : choices.getStacks()) {
                 if (stack != null && (!shellOnly || !TerminalItem.isHatch(stack))) {
                     pending[0] = true;
+                    if (!world.isAirBlock(x,y,z) && !com.gtnewhorizon.structurelib.StructureLibAPI
+                            .isBlockTriviallyReplaceable(world,x,y,z,actor)) TerminalItem.say(actor,"blockedAt",x,y,z);
                     return;
                 }
             }

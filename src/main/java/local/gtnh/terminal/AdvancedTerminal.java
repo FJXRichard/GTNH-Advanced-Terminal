@@ -15,7 +15,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.9.0",
+@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.9.1",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {
@@ -25,10 +25,17 @@ public class AdvancedTerminal {
     @SidedProxy(clientSide = "local.gtnh.terminal.client.ClientGui", serverSide = "local.gtnh.terminal.AdvancedTerminal$Gui")
     public static Gui gui;
     public static final TerminalItem ITEM = new TerminalItem();
+    static int projectionReach = 32;
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         GameRegistry.registerItem(ITEM, "advanced_terminal");
+        net.minecraftforge.common.config.Configuration config =
+            new net.minecraftforge.common.config.Configuration(event.getSuggestedConfigurationFile());
+        config.load();
+        projectionReach = config.getInt("projectionReach", "projection", 32, 1, 128,
+            "Maximum distance in blocks from the player's eyes to the projection anchor. Server authoritative.");
+        if (config.hasChanged()) config.save();
         ProjectionPlacement.register();
         FMLCommonHandler.instance().bus().register(new ConstructionJobs());
         MinecraftForge.EVENT_BUS.register(new StructureDismantle());

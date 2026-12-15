@@ -109,6 +109,7 @@ public class TerminalValidation {
     private volatile boolean tierSynced;
     private int projectionX, projectionZ, projectionTicks;
     private volatile boolean projectionCaptured;
+    private int placedX, placedZ;
     private boolean projectionDone;
     private final VetoController projectionVeto = new VetoController();
     private volatile boolean verifiedVeto;
@@ -148,24 +149,40 @@ public class TerminalValidation {
                     GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
                     dragToSlot(ItemList.Machine_Multi_BlastFurnace.get(1), other.xPosition + other.width - 12,
                         coil.yPosition - 26);
+                    clickButton(mc,13);
                     clickButton(mc,18);
                     require(mc.currentScreen == null, "project closes terminal");
                     projectionTicks = 0;
                     stage = 43;
                 } else if (stage == 43 && projectionTicks > 55) {
-                    require(mc.objectMouseOver != null && mc.objectMouseOver.blockZ == projectionZ
-                        && mc.objectMouseOver.sideHit == 1, "projection aim " + mc.objectMouseOver);
+                    require(mc.thePlayer.rayTrace(32,1f) != null && mc.thePlayer.rayTrace(32,1f).blockZ == projectionZ
+                        && mc.thePlayer.rayTrace(32,1f).sideHit == 1, "projection aim " + mc.thePlayer.rayTrace(32,1f));
                     projectionMouse(-1,120);
+                    projectionMouse(2,0);
+                    Class<?> view = local.gtnh.terminal.client.WorldProjection.class;
+                    Field instance = view.getDeclaredField("INSTANCE");
+                    instance.setAccessible(true);
+                    Method cycle = view.getDeclaredMethod("nextFocus");
+                    cycle.setAccessible(true);
+                    cycle.invoke(instance.get(null));
+                    local.gtnh.terminal.ProjectionShape shape = local.gtnh.terminal.ProjectionShape.read(mc.thePlayer.getHeldItem());
+                    java.util.Set<net.minecraft.util.ChunkCoordinates> corners = new java.util.HashSet<>();
+                    for (int i=1; i<=8; i++) corners.add(shape.anchor(ForgeDirection.EAST,true,i));
+                    require(corners.size()==8, "eight distinct projection anchors");
+                    net.minecraft.util.ChunkCoordinates corner = shape.anchor(ForgeDirection.EAST,true,1);
+                    placedX = projectionX - corner.posX;
+                    placedZ = projectionZ - corner.posZ;
+                    log("12-block projected corner, controller " + placedX + ",160," + placedZ);
                     stage = 44;
                 } else if (stage == 44 && projectionCaptured && !sentVeto) {
                     sentVeto = true;
                     local.gtnh.terminal.ProjectionPlacement.send(mc.thePlayer.getHeldItem(), mc.thePlayer.dimension,
-                        mc.objectMouseOver, ForgeDirection.EAST, false);
+                        mc.thePlayer.rayTrace(32,1f), ForgeDirection.EAST, false, 1, true);
                 } else if (stage == 44 && verifiedVeto && ++afterVeto == 20) {
-                    log("Retry after rollback, aimed at " + mc.objectMouseOver + ", client air: "
-                        + mc.theWorld.isAirBlock(projectionX,160,projectionZ));
-                    require(mc.objectMouseOver != null && mc.objectMouseOver.blockY == 159
-                        && mc.objectMouseOver.blockZ == projectionZ && mc.theWorld.isAirBlock(projectionX,160,projectionZ),
+                    log("Retry after rollback, aimed at " + mc.thePlayer.rayTrace(32,1f) + ", client air: "
+                        + mc.theWorld.isAirBlock(placedX,160,placedZ));
+                    require(mc.thePlayer.rayTrace(32,1f) != null && mc.thePlayer.rayTrace(32,1f).blockY == 159
+                        && mc.thePlayer.rayTrace(32,1f).blockZ == projectionZ && mc.theWorld.isAirBlock(placedX,160,placedZ),
                         "client resynchronized after rejected placement");
                     stage = 45;
                     projectionMouse(1,0);
@@ -757,7 +774,7 @@ public class TerminalValidation {
         }
         if (stage == 44 && projectionVeto.fired && !verifiedVeto) {
             MinecraftForge.EVENT_BUS.unregister(projectionVeto);
-            if (!e.player.worldObj.isAirBlock(projectionX,160,projectionZ)
+            if (!e.player.worldObj.isAirBlock(placedX,160,placedZ)
                 || e.player.inventory.mainInventory[9] == null || e.player.inventory.mainInventory[9].stackSize != 1
                 || e.player.inventory.mainInventory[10].stackSize != 4) {
                 stage = -1;
@@ -768,14 +785,15 @@ public class TerminalValidation {
             verifiedVeto = true;
             return;
         }
-        if (stage == 45 && e.player.worldObj.getTileEntity(projectionX,160,projectionZ) != null) {
+        if (stage == 45 && e.player.worldObj.getTileEntity(placedX,160,placedZ) != null) {
             try {
                 World world = e.player.worldObj;
-                IGregTechTileEntity gt = (IGregTechTileEntity)world.getTileEntity(projectionX,160,projectionZ);
-                require(gt.getFrontFacing() == ForgeDirection.EAST && gt.getMetaTileEntity() instanceof MTEElectricBlastFurnace,
+                IGregTechTileEntity gt = (IGregTechTileEntity)world.getTileEntity(placedX,160,placedZ);
+                require(gt.getFrontFacing() == ForgeDirection.EAST && gt.getMetaTileEntity() instanceof MTEElectricBlastFurnace
+                    && ((com.gtnewhorizon.structurelib.alignment.IAlignment)gt.getMetaTileEntity()).getFlip().isHorizontallyFlipped(),
                     "projected controller orientation");
                 require(e.player.inventory.mainInventory[9] == null && e.player.inventory.mainInventory[10] == null
-                    && count(world,projectionX,160,projectionZ,GregTechAPI.sBlockCasings1,11) == 4,
+                    && count(world,placedX,160,placedZ,GregTechAPI.sBlockCasings1,11) == 4,
                     "controller and casing survival debit");
                 log("PASS world projection, wheel rotation, right-click placement and survival shell");
                 projectionDone = true;
@@ -798,10 +816,11 @@ public class TerminalValidation {
             if (stage == 1 && !projectionDone) {
                 p.worldObj.setWorldTime(6000);
                 projectionX = (int)Math.floor(p.posX);
-                projectionZ = (int)Math.floor(p.posZ)+3;
+                projectionZ = (int)Math.floor(p.posZ)+12;
                 for (int dz = -3; dz <= 0; dz++) p.worldObj.setBlock(projectionX,159,projectionZ+dz,Blocks.stone);
-                p.worldObj.setBlock(projectionX,160,projectionZ-4,Blocks.stone);
-                p.playerNetServerHandler.setPlayerLocation(projectionX+.5,161,projectionZ-3.55,0,36.4f);
+                p.worldObj.setBlock(projectionX-2,161,projectionZ+1,Blocks.stone);
+                p.worldObj.setBlock(projectionX,160,projectionZ-12,Blocks.stone);
+                p.playerNetServerHandler.setPlayerLocation(projectionX+.5,161,projectionZ-11.5,0,12.32f);
                 MinecraftForge.EVENT_BUS.register(projectionVeto);
                 Arrays.fill(p.inventory.mainInventory,null);
                 p.inventory.currentItem = 0;

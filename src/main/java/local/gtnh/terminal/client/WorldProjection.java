@@ -1,6 +1,9 @@
 package local.gtnh.terminal.client;
 
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.input.Keyboard;
+import cpw.mods.fml.common.gameevent.InputEvent;
+import net.minecraft.client.settings.KeyBinding;
 
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.eventhandler.EventPriority;
@@ -36,7 +39,10 @@ public final class WorldProjection {
     private ItemStack held;
     private int slot, rotation, x, y, z, stride;
     private ChunkCoordinates[] cells;
-    private boolean blocked;
+    private boolean blocked, mirror;
+    private int focus;
+    private ChunkCoordinates anchor;
+    private String obstacle;
     private String name;
 
     static void register() {
@@ -44,16 +50,26 @@ public final class WorldProjection {
         FMLCommonHandler.instance().bus().register(INSTANCE);
     }
 
-    static boolean begin(ItemStack terminal) {
+    private int reach;
+    private MovingObjectPosition hit;
+
+    static boolean begin(ItemStack terminal, int distance) {
+        INSTANCE.reach = distance;
         return INSTANCE.start(terminal);
     }
 
     private boolean start(ItemStack terminal) {
+        if (ControllerProfile.selected(terminal) == null) {
+            mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.controllerDrop"));
+            return false;
+        }
         ProjectionShape next = ProjectionShape.read(terminal);
         if (next == null) {
             mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.projectUnsupported"));
             return false;
         }
+        focus = 0;
+        mirror = false;
         shape = next;
         world = mc.theWorld;
         held = terminal.copy();
@@ -65,7 +81,8 @@ public final class WorldProjection {
 
     private void rotate(int index) {
         rotation = index & 3;
-        cells = shape.offsets(FACES[rotation]);
+        anchor = shape.anchor(FACES[rotation], mirror, focus);
+        cells = shape.offsets(FACES[rotation], mirror);
         stride = Math.max(1, (cells.length + 4095) / 4096);
     }
 
@@ -90,13 +107,25 @@ public final class WorldProjection {
         if (event.phase == TickEvent.Phase.END) active();
     }
 
+    @SubscribeEvent public void key(InputEvent.KeyInputEvent event) {
+        if (!active() || Keyboard.getEventKey() != Keyboard.KEY_TAB || !Keyboard.getEventKeyState()
+            || Keyboard.isRepeatEvent()) return;
+        KeyBinding.setKeyBindState(Keyboard.KEY_TAB, false);
+        nextFocus();
+    }
+
+    private void nextFocus() {
+        focus = (focus + 1) % 9;
+        anchor = shape.anchor(FACES[rotation], mirror, focus);
+    }
+
     private boolean aim() {
-        MovingObjectPosition hit = mc.objectMouseOver;
+        hit = mc.thePlayer.rayTrace(reach, 1.0f);
         if (hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) return false;
         ForgeDirection normal = ForgeDirection.getOrientation(hit.sideHit);
-        x = hit.blockX + normal.offsetX;
-        y = hit.blockY + normal.offsetY;
-        z = hit.blockZ + normal.offsetZ;
+        x = hit.blockX + normal.offsetX - anchor.posX;
+        y = hit.blockY + normal.offsetY - anchor.posY;
+        z = hit.blockZ + normal.offsetZ - anchor.posZ;
         blocked = !world.blockExists(x,y,z) || !world.isAirBlock(x,y,z)
             || !world.checkNoEntityCollision(AxisAlignedBB.getBoundingBox(x,y,z,x+1,y+1,z+1));
         return true;
@@ -108,14 +137,18 @@ public final class WorldProjection {
         if (event.dwheel != 0) {
             event.setCanceled(true);
             rotate(rotation + Integer.signum(event.dwheel));
+        } else if (event.buttonstate && event.button == 2) {
+            event.setCanceled(true);
+            mirror = !mirror;
+            rotate(rotation);
         } else if (event.buttonstate && (event.button == 0 || event.button == 1)) {
             event.setCanceled(true);
             if (event.button == 0) clear();
             else if (aim() && !blocked) {
-                ProjectionPlacement.send(held, mc.thePlayer.dimension, mc.objectMouseOver,
-                    FACES[rotation], !mc.thePlayer.isSneaking());
+                ProjectionPlacement.send(held, mc.thePlayer.dimension, hit,
+                    FACES[rotation], !mc.thePlayer.isSneaking(), focus, mirror);
                 clear();
-            }
+            } else mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.projectBlocked"));
         }
     }
 
@@ -124,8 +157,31 @@ public final class WorldProjection {
         String at = aim() ? (blocked ? "§c" : "§b") + x + "  " + y + "  " + z
             : "§e" + tr("projectAim");
         event.left.add("§6" + name + " §f· " + tr("projectFace" + rotation) + "  " + at);
-        event.left.add(tr("projectHelp"));
-        if (stride > 1) event.left.add(tr("projectSample"));
+        event.left.add("§a" + tr("focus" + focus) + (mirror ? "  §d" + tr("mirrored") : "") + "  §f" + tr("focusHelp"));
+    }
+
+    @SubscribeEvent public void instructions(RenderGameOverlayEvent.Post event) {
+        if (event.type != RenderGameOverlayEvent.ElementType.ALL || !active()) return;
+        int right = event.resolution.getScaledWidth() - 5;
+        int row = event.resolution.getScaledHeight() - 72;
+        row = message(tr("projectHelp"), right, row);
+        if (stride > 1) row = message(tr("projectSample"), right, row);
+        if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
+            if (blocked) message("§c" + tr("projectBlocked"), right, row);
+            else if (obstacle != null) message("§6" + obstacle, right, row);
+        }
+    }
+
+    private int message(String text, int right, int row) {
+        java.util.List<?> lines = mc.fontRenderer.listFormattedStringToWidth(text, right - 8);
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            String line = (String)lines.get(i);
+            int left = right - mc.fontRenderer.getStringWidth(line);
+            net.minecraft.client.gui.Gui.drawRect(left - 3, row - 1, right + 3, row + 10, 0xb0101822);
+            mc.fontRenderer.drawStringWithShadow(line, left, row, 0xffffff);
+            row -= 11;
+        }
+        return row;
     }
 
     private static String tr(String key) { return StatCollector.translateToLocal("terminal." + key); }
@@ -150,12 +206,15 @@ public final class WorldProjection {
             GL11.glDepthMask(false);
             Tessellator mesh = Tessellator.instance;
             mesh.startDrawingQuads();
+            obstacle = null;
             int count = 0;
             for (int i = 0; i < cells.length; i += stride) {
                 ChunkCoordinates p = cells[i];
                 int a = p.posX, b = p.posY, c = p.posZ;
                 boolean empty = world.blockExists(x+a,y+b,z+c) && world.isAirBlock(x+a,y+b,z+c);
                 mesh.setColorRGBA_I(empty ? 0x27e0ff : 0xff7040, empty ? 18 : 54);
+                if (!empty && obstacle == null) obstacle = StatCollector.translateToLocalFormatted(
+                    "terminal.occupiedAt", x+a,y+b,z+c);
                 double d = empty ? .024 : -.006;
                 box(mesh,a+d,b+d,c+d,a+1-d,b+1-d,c+1-d);
                 if (++count % 512 == 0) {
@@ -178,6 +237,10 @@ public final class WorldProjection {
             }
             mesh.setColorRGBA_I(blocked ? 0xff2737 : 0xffda47, 255);
             outline(mesh, 0, 0, 0);
+            if (focus != 0) {
+                mesh.setColorRGBA_I(0x68ff59, 255);
+                outline(mesh,anchor.posX,anchor.posY,anchor.posZ);
+            }
             mesh.draw();
         } finally {
             GL11.glPopAttrib();

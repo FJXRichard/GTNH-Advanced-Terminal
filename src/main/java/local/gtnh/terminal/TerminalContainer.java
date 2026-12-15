@@ -9,6 +9,17 @@ import net.minecraft.network.play.server.S2FPacketSetSlot;
 
 public class TerminalContainer extends Container {
     private final int slot;
+    public int projectionReach = AdvancedTerminal.projectionReach;
+
+    @Override public void addCraftingToCrafters(net.minecraft.inventory.ICrafting listener) {
+        super.addCraftingToCrafters(listener);
+        listener.sendProgressBarUpdate(this, 0, AdvancedTerminal.projectionReach);
+    }
+
+    @Override @cpw.mods.fml.relauncher.SideOnly(cpw.mods.fml.relauncher.Side.CLIENT)
+    public void updateProgressBar(int id, int value) {
+        if (id == 0) projectionReach = value;
+    }
 
     public TerminalContainer(EntityPlayer player) {
         slot = player.inventory.currentItem;

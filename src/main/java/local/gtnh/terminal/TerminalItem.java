@@ -105,11 +105,11 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             return true;
         }
-        return build(actor, stack, tile, target, trigger, settings, side, me, player.isSneaking());
+        return build(actor, stack, tile, target, trigger, settings, side, me, player.isSneaking(), null);
     }
 
     static boolean build(EntityPlayerMP actor, ItemStack stack, TileEntity tile, IConstructable target,
-            ItemStack trigger, Settings settings, int side, MeMaterials me, boolean constructing) {
+            ItemStack trigger, Settings settings, int side, MeMaterials me, boolean constructing, net.minecraft.util.ChunkCoordinates anchor) {
         boolean creative = actor.capabilities.isCreativeMode;
         int budget = ConfigurationHandler.INSTANCE.getAutoPlaceBudget();
         if (constructing && !creative
@@ -123,7 +123,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             ConstructableCooldownAccessor.terminalRecordUse(actor);
             if (settings.buildMode != Settings.BuildMode.PRECISE || !settings.shellOnly || !ShellPlan.supports(target)) {
-                ConstructionJobs.start(actor, stack, target, tile, side, trigger, settings, me);
+                ConstructionJobs.start(actor, stack, target, tile, side, trigger, settings, me, anchor);
                 return true;
             }
         }

@@ -3,7 +3,9 @@ package local.gtnh.terminal;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.gtnewhorizon.structurelib.alignment.IAlignment;
 import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
+import net.minecraft.util.ChunkCoordinates;
 import com.gtnewhorizon.structurelib.structure.IItemSource;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
@@ -36,7 +38,8 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
     private static SimpleNetworkWrapper network;
     private int x, y, z, side, facing, dimension, controller, tier;
     private float hitX, hitY, hitZ;
-    private boolean build;
+    private boolean build, mirror;
+    private int focus;
 
     static void register() {
         network = NetworkRegistry.INSTANCE.newSimpleChannel("gtterm_place");
@@ -45,7 +48,14 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
     }
 
     public static void send(ItemStack terminal, int dimension, MovingObjectPosition hit, ForgeDirection face, boolean build) {
+        send(terminal, dimension, hit, face, build, 0, false);
+    }
+
+    public static void send(ItemStack terminal, int dimension, MovingObjectPosition hit, ForgeDirection face,
+            boolean build, int focus, boolean mirror) {
         ProjectionPlacement p = new ProjectionPlacement();
+        p.focus = focus;
+        p.mirror = mirror;
         p.x = hit.blockX;
         p.y = hit.blockY;
         p.z = hit.blockZ;
@@ -64,7 +74,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
     @Override public void toBytes(ByteBuf buf) {
         buf.writeInt(x).writeInt(y).writeInt(z).writeByte(side).writeByte(facing)
             .writeFloat(hitX).writeFloat(hitY).writeFloat(hitZ)
-            .writeInt(dimension).writeInt(controller).writeInt(tier).writeBoolean(build);
+            .writeInt(dimension).writeInt(controller).writeInt(tier).writeBoolean(build).writeByte(focus).writeBoolean(mirror);
     }
 
     @Override public void fromBytes(ByteBuf buf) {
@@ -80,6 +90,8 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         controller = buf.readInt();
         tier = buf.readInt();
         build = buf.readBoolean();
+        focus = buf.readByte();
+        mirror = buf.readBoolean();
     }
 
     @Override public IMessage onMessage(ProjectionPlacement message, MessageContext context) {
@@ -118,7 +130,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             || controller != Settings.channel(held, ControllerProfile.CHANNEL)
             || tier != Settings.channel(held, ControllerProfile.TIER)
             || !validHit(hitX) || !validHit(hitY) || !validHit(hitZ)
-            || facing < 2 || facing > 5 || side < 0 || side > 5) return;
+            || focus < 0 || focus > 8 || facing < 2 || facing > 5 || side < 0 || side > 5) return;
         ItemStack model = ControllerProfile.selected(held);
         if (model == null) return;
         Settings settings = new Settings(held);
@@ -128,13 +140,27 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         }
         ForgeDirection face = ForgeDirection.getOrientation(facing);
         ForgeDirection normal = ForgeDirection.getOrientation(side);
-        int px = x + normal.offsetX, py = y + normal.offsetY, pz = z + normal.offsetZ;
-        double reach = player.theItemInWorldManager.getBlockReachDistance();
+        ChunkCoordinates anchor = new ChunkCoordinates(x + normal.offsetX, y + normal.offsetY, z + normal.offsetZ);
+        double reach = AdvancedTerminal.projectionReach;
         Vec3 eye = Vec3.createVectorHelper(player.posX, player.posY + player.getEyeHeight(), player.posZ);
         // Aim just inside the actual hit face, including slabs and other non-full support blocks.
         Vec3 point = Vec3.createVectorHelper(x + (double)hitX - .001 * normal.offsetX,
             y + (double)hitY - .001 * normal.offsetY, z + (double)hitZ - .001 * normal.offsetZ);
-        if (eye.distanceTo(point) > reach + .05 || !world.blockExists(x,y,z) || !world.blockExists(px,py,pz)
+        if (eye.distanceTo(point) > reach + .05 || !world.blockExists(x,y,z)) {
+            TerminalItem.say(player, "projectBlocked");
+            return;
+        }
+        ChunkCoordinates offset = new ChunkCoordinates(0,0,0);
+        if (focus != 0) {
+            ProjectionShape shape = ProjectionShape.read(held);
+            if (shape == null) {
+                TerminalItem.say(player, "projectUnsupported");
+                return;
+            }
+            offset = shape.anchor(face, mirror, focus);
+        }
+        int px = anchor.posX - offset.posX, py = anchor.posY - offset.posY, pz = anchor.posZ - offset.posZ;
+        if (!world.blockExists(px,py,pz)
             || !world.isAirBlock(px,py,pz) || world.getTileEntity(px,py,pz) != null
             || !world.canPlaceEntityOnSide(GregTechAPI.sBlockMachines,px,py,pz,false,side,null,model)) {
             TerminalItem.say(player, "projectBlocked");
@@ -173,6 +199,18 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             IGregTechTileEntity gt = (IGregTechTileEntity) tile;
             gt.setFrontFacing(face);
             target = TerminalItem.targetAt(tile);
+            if (mirror) {
+                if (!(target instanceof IAlignment)) {
+                    TerminalItem.say(player, "mirrorDenied");
+                    return;
+                }
+                IAlignment alignment = (IAlignment)target;
+                alignment.checkedSetExtendedFacing(ProjectionShape.facing(face, true));
+                if (alignment.getExtendedFacing() != ProjectionShape.facing(face, true)) {
+                    TerminalItem.say(player, "mirrorDenied");
+                    return;
+                }
+            }
             if (target == null || gt.getFrontFacing() != face || gt.getMetaTileID() != model.getItemDamage()
                 || ForgeEventFactory.onPlayerBlockPlace(player,before,normal).isCanceled()
                 || world.getTileEntity(px,py,pz) != tile) return;
@@ -189,6 +227,6 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             world.markBlockForUpdate(px,py,pz);
             if (!creative) TerminalItem.syncConstructionInventory(player);
         }
-        if (build) TerminalItem.build(player, held, tile, target, settings.trigger(held,target), settings, side, me, true);
+        if (build) TerminalItem.build(player, held, tile, target, settings.trigger(held,target), settings, side, me, true, anchor);
     }
 }
