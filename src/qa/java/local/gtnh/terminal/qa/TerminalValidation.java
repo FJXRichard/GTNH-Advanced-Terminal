@@ -107,6 +107,23 @@ public class TerminalValidation {
     private volatile boolean controllerSynced;
     private volatile boolean controllerCleared;
     private volatile boolean tierSynced;
+    private int projectionX, projectionZ, projectionTicks;
+    private volatile boolean projectionCaptured;
+    private boolean projectionDone;
+    private final VetoController projectionVeto = new VetoController();
+    private volatile boolean verifiedVeto;
+    private boolean sentVeto;
+    private int afterVeto;
+
+    public static class VetoController {
+        boolean fired;
+        @SubscribeEvent public void veto(BlockEvent.PlaceEvent event) {
+            if (event.world.getBlock(event.x,event.y,event.z) == GregTechAPI.sBlockMachines) {
+                event.setCanceled(true);
+                fired = true;
+            }
+        }
+    }
     private static final String[] THEME_PACKS = {
         "", "Modernity-GTNH-UI-2.9.X-7693280.zip", "Modernity-Dark-test.zip", "Modernity-2.9.x-fa35a3d.zip"
     };
@@ -121,6 +138,41 @@ public class TerminalValidation {
     public void client(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage >= 41 && stage <= 45) {
+            try {
+                if (++projectionTicks > 500) throw new AssertionError("projection timeout at " + stage);
+                if (stage == 41 && projectionTicks > 12 && mc.thePlayer.getHeldItem() != null) {
+                    mc.playerController.sendUseItem(mc.thePlayer,mc.theWorld,mc.thePlayer.getHeldItem());
+                    stage = 42;
+                } else if (stage == 42 && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
+                    GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
+                    dragToSlot(ItemList.Machine_Multi_BlastFurnace.get(1), other.xPosition + other.width - 12,
+                        coil.yPosition - 26);
+                    clickButton(mc,18);
+                    require(mc.currentScreen == null, "project closes terminal");
+                    projectionTicks = 0;
+                    stage = 43;
+                } else if (stage == 43 && projectionTicks > 55) {
+                    require(mc.objectMouseOver != null && mc.objectMouseOver.blockZ == projectionZ
+                        && mc.objectMouseOver.sideHit == 1, "projection aim " + mc.objectMouseOver);
+                    projectionMouse(-1,120);
+                    stage = 44;
+                } else if (stage == 44 && projectionCaptured && !sentVeto) {
+                    sentVeto = true;
+                    local.gtnh.terminal.ProjectionPlacement.send(mc.thePlayer.getHeldItem(), mc.thePlayer.dimension,
+                        mc.objectMouseOver, ForgeDirection.EAST, false);
+                } else if (stage == 44 && verifiedVeto && ++afterVeto == 20) {
+                    log("Retry after rollback, aimed at " + mc.objectMouseOver + ", client air: "
+                        + mc.theWorld.isAirBlock(projectionX,160,projectionZ));
+                    require(mc.objectMouseOver != null && mc.objectMouseOver.blockY == 159
+                        && mc.objectMouseOver.blockZ == projectionZ && mc.theWorld.isAirBlock(projectionX,160,projectionZ),
+                        "client resynchronized after rejected placement");
+                    stage = 45;
+                    projectionMouse(1,0);
+                }
+            } catch (Throwable failure) { stage = -1; failure.printStackTrace(); write("FAIL " + failure); }
+            return;
+        }
         if (stage >= 19 && stage <= 22 && ++clientTicks > 300) {
             write("FAIL dismantle confirmation timed out at stage " + stage);
             stage = -1;
@@ -348,6 +400,17 @@ public class TerminalValidation {
             mc.shutdown();
         }
     }
+    private static void projectionMouse(int button, int wheel) throws Exception {
+        net.minecraftforge.client.event.MouseEvent event = new net.minecraftforge.client.event.MouseEvent();
+        for (String key : new String[]{"button", "buttonstate", "dwheel"}) {
+            Field f = event.getClass().getField(key);
+            f.setAccessible(true);
+            if (key.equals("buttonstate")) f.setBoolean(event, true);
+            else f.setInt(event, key.equals("button") ? button : wheel);
+        }
+        require(MinecraftForge.EVENT_BUS.post(event), "projection captures input");
+    }
+
     private void selectTheme(Minecraft mc) {
         selectTheme(mc, themeIndex);
     }
@@ -630,6 +693,11 @@ public class TerminalValidation {
     @SubscribeEvent
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 44 && !projectionCaptured && event.phase == TickEvent.Phase.END) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-world-projection.png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            projectionCaptured = true;
+        }
         if (stage == 29 && clientTicks >= 20 && event.phase == TickEvent.Phase.END
             && mc.currentScreen instanceof GuiInventory) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-item-inventory.png",
@@ -687,6 +755,34 @@ public class TerminalValidation {
             else if (controller == null) controllerCleared = true;
             return;
         }
+        if (stage == 44 && projectionVeto.fired && !verifiedVeto) {
+            MinecraftForge.EVENT_BUS.unregister(projectionVeto);
+            if (!e.player.worldObj.isAirBlock(projectionX,160,projectionZ)
+                || e.player.inventory.mainInventory[9] == null || e.player.inventory.mainInventory[9].stackSize != 1
+                || e.player.inventory.mainInventory[10].stackSize != 4) {
+                stage = -1;
+                write("FAIL controller rollback");
+                return;
+            }
+            log("PASS canceled Forge placement restores air and keeps controller and casings");
+            verifiedVeto = true;
+            return;
+        }
+        if (stage == 45 && e.player.worldObj.getTileEntity(projectionX,160,projectionZ) != null) {
+            try {
+                World world = e.player.worldObj;
+                IGregTechTileEntity gt = (IGregTechTileEntity)world.getTileEntity(projectionX,160,projectionZ);
+                require(gt.getFrontFacing() == ForgeDirection.EAST && gt.getMetaTileEntity() instanceof MTEElectricBlastFurnace,
+                    "projected controller orientation");
+                require(e.player.inventory.mainInventory[9] == null && e.player.inventory.mainInventory[10] == null
+                    && count(world,projectionX,160,projectionZ,GregTechAPI.sBlockCasings1,11) == 4,
+                    "controller and casing survival debit");
+                log("PASS world projection, wheel rotation, right-click placement and survival shell");
+                projectionDone = true;
+                stage = 1;
+            } catch (Throwable failure) { stage = -1; failure.printStackTrace(); write("FAIL " + failure); }
+            return;
+        }
         if (stage == 40) {
             try { checkSmartForge((EntityPlayerMP)e.player); }
             catch (Throwable failure) { stage = -1; failure.printStackTrace(); write("FAIL " + failure); }
@@ -699,6 +795,23 @@ public class TerminalValidation {
         ticks = 0;
         try {
             require(ownsSave(p.worldObj.getSaveHandler().getWorldDirectory().toPath()), "active QA save ownership");
+            if (stage == 1 && !projectionDone) {
+                p.worldObj.setWorldTime(6000);
+                projectionX = (int)Math.floor(p.posX);
+                projectionZ = (int)Math.floor(p.posZ)+3;
+                for (int dz = -3; dz <= 0; dz++) p.worldObj.setBlock(projectionX,159,projectionZ+dz,Blocks.stone);
+                p.worldObj.setBlock(projectionX,160,projectionZ-4,Blocks.stone);
+                p.playerNetServerHandler.setPlayerLocation(projectionX+.5,161,projectionZ-3.55,0,36.4f);
+                MinecraftForge.EVENT_BUS.register(projectionVeto);
+                Arrays.fill(p.inventory.mainInventory,null);
+                p.inventory.currentItem = 0;
+                p.inventory.mainInventory[0] = new ItemStack(AdvancedTerminal.ITEM);
+                p.inventory.mainInventory[9] = ItemList.Machine_Multi_BlastFurnace.get(1);
+                p.inventory.mainInventory[10] = new ItemStack(GregTechAPI.sBlockCasings1,4,11);
+                p.sendContainerToPlayer(p.inventoryContainer);
+                stage = 41;
+                return;
+            }
             if (stage == 1) {
                 stage = 2;
                 exercise(p);

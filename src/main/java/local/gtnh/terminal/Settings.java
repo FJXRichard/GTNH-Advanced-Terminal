@@ -118,6 +118,15 @@ public final class Settings {
     }
 
     public ItemStack trigger(ItemStack held, IConstructable target) {
+        int id = -1;
+        if (target instanceof MTEEnhancedMultiBlockBase) {
+            MTEEnhancedMultiBlockBase<?> machine = (MTEEnhancedMultiBlockBase<?>) target;
+            if (machine.getBaseMetaTileEntity() != null) id = machine.getBaseMetaTileEntity().getMetaTileID();
+        }
+        return trigger(held, target, id);
+    }
+
+    ItemStack trigger(ItemStack held, IConstructable target, int id) {
         ItemStack result = held.copy();
         ControllerProfile.clear(result);
         if (!HAS_MACHINE_CHANNELS) {
@@ -144,10 +153,8 @@ public final class Settings {
         applyRepeat(result, structure, LENGTH, target instanceof MTELINAC);
         int tier = channel(held, ControllerProfile.TIER);
         if (tier > 1 && tier <= StructureTiers.MAX_INPUT && structure != null) {
-            MTEEnhancedMultiBlockBase<?> machine = (MTEEnhancedMultiBlockBase<?>) target;
             ItemStack selected = ControllerProfile.selected(held);
-            if (selected != null && machine.getBaseMetaTileEntity() != null
-                && machine.getBaseMetaTileEntity().getMetaTileID() == selected.getItemDamage()
+            if (selected != null && id == selected.getItemDamage()
                 && StructureTiers.choices(selected).contains(tier)) {
                 StructureTiers.pinChannels(structure, result);
                 result.stackSize = tier;

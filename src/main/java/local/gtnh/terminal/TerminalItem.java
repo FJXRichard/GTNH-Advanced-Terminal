@@ -105,9 +105,14 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
             return true;
         }
+        return build(actor, stack, tile, target, trigger, settings, side, me, player.isSneaking());
+    }
+
+    static boolean build(EntityPlayerMP actor, ItemStack stack, TileEntity tile, IConstructable target,
+            ItemStack trigger, Settings settings, int side, MeMaterials me, boolean constructing) {
         boolean creative = actor.capabilities.isCreativeMode;
         int budget = ConfigurationHandler.INSTANCE.getAutoPlaceBudget();
-        if (player.isSneaking() && !creative
+        if (constructing && !creative
             && (target instanceof ISurvivalConstructable || (settings.shellOnly && ShellPlan.supports(target)))) {
             long elapsed = System.currentTimeMillis() - ConstructableCooldownAccessor.terminalLastUse(actor);
             int interval = ConfigurationHandler.INSTANCE.getAutoPlaceInterval();
@@ -122,10 +127,10 @@ public final class TerminalItem extends ItemConstructableTrigger {
                 return true;
             }
         }
-        if (ShellPlan.supports(target) && (!player.isSneaking() || settings.shellOnly)) {
+        if (ShellPlan.supports(target) && (!constructing || settings.shellOnly)) {
             ShellPlan plan = new ShellPlan(actor, tile, settings);
             plan.scan(target, trigger);
-            if (!player.isSneaking()) {
+            if (!constructing) {
                 plan.report(me);
                 return true;
             }
@@ -137,8 +142,8 @@ public final class TerminalItem extends ItemConstructableTrigger {
                 }
                 return true;
             }
-        } else if (!player.isSneaking()) {
-            say(player, "nativePreview");
+        } else if (!constructing) {
+            say(actor, "nativePreview");
             return true;
         }
         if (actor.capabilities.isCreativeMode) {

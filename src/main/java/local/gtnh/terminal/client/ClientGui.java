@@ -10,6 +10,7 @@ public final class ClientGui extends AdvancedTerminal.Gui {
     @Override
     public void init() {
         TerminalTheme.register();
+        WorldProjection.register();
         if (Loader.isModLoaded("NotEnoughItems")) TerminalNei.register();
     }
     @Override

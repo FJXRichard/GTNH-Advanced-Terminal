@@ -15,7 +15,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.8.0",
+@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "1.9.0",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {
@@ -29,6 +29,7 @@ public class AdvancedTerminal {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         GameRegistry.registerItem(ITEM, "advanced_terminal");
+        ProjectionPlacement.register();
         FMLCommonHandler.instance().bus().register(new ConstructionJobs());
         MinecraftForge.EVENT_BUS.register(new StructureDismantle());
         NetworkRegistry.INSTANCE.registerGuiHandler(this, gui);
@@ -37,6 +38,7 @@ public class AdvancedTerminal {
     @Mod.EventHandler
     public void stop(cpw.mods.fml.common.event.FMLServerStoppedEvent event) {
         ConstructionJobs.clear();
+        ProjectionPlacement.clear();
     }
 
     @Mod.EventHandler

@@ -94,6 +94,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
             return;
         }
         button(BACK, PADDING, 6, 20, 16, "<");
+        if (menu == Menu.MACHINE) button(18, right - 80, 5, 80, 19, tr("project"));
         if (menu == Menu.NUMBER) {
             number = new GuiTextField(fontRendererObj, 18, 67, WIDTH - 36, 14);
             number.setEnableBackgroundDrawing(false);
@@ -254,6 +255,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
             case COIL: channelMenu = Menu.MAIN; openChannel(Settings.COIL, null); break;
             case GLASS: channelMenu = Menu.MAIN; open(Menu.GLASS_TIER); break;
             case OTHER: open(Menu.OTHER); break;
+            case 18: if (WorldProjection.begin(held())) mc.thePlayer.closeScreen(); break;
             case BACK: back(); break;
             case UP: scroll(-RESULT_ROWS); break;
             case DOWN: scroll(RESULT_ROWS); break;
@@ -506,7 +508,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
                 heading = menu == Menu.OTHER ? tr("other") : menu == Menu.GLASS_TIER ? tr("voltage") : channelLabel();
                 if (glassTier != null && menu == Menu.VALUES) heading += " · " + ChannelCatalog.voltage(glassTier);
             }
-            line(trim(heading, WIDTH - 34 - PADDING), 34, 10);
+            line(trim(heading, WIDTH - 34 - PADDING - (menu == Menu.MACHINE ? 86 : 0)), 34, 10);
             if (menu == Menu.NUMBER) {
                 line(tr("manualHint"), 14, 46);
                 theme.field.drawFramed(mc, 14, 61, WIDTH - 28, 20);

@@ -89,6 +89,7 @@ public final class StructureTiers {
 
     /** Intercept only the detached probe, before GT tries to look up the controller's world. */
     public static boolean capture(Object machine, String name, ItemStack trigger, int a, int b, int c) {
+        if (ProjectionShape.capture(machine, name, a, b, c)) return true;
         StructureTiers active = ACTIVE.get();
         if (active == null || active.probe != machine) return false;
         active.record(name, trigger, a, b, c);
