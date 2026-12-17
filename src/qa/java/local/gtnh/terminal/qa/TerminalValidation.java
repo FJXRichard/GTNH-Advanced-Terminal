@@ -45,6 +45,7 @@ import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
 import gregtech.api.util.GlassTier;
 import gregtech.common.blocks.BlockCasings5;
 import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
+import gtPlusPlus.xmod.gregtech.common.tileentities.machines.multi.storage.MTEPowerSubStation;
 import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
 import local.gtnh.terminal.AdvancedTerminal;
 import local.gtnh.terminal.ControllerProfile;
@@ -1472,6 +1473,102 @@ public class TerminalValidation {
         log("PASS tier discovery, independent channels, controller scope and T2 construction");
     }
 
+    private static void storageDismantle(EntityPlayerMP p, int x, int y, int z) {
+        World w = p.worldObj;
+        for (String name : new String[]{"MTELapotronicSuperCapacitor","MTEPowerSubStation","MTETankTFFT"}) {
+            boolean lsc = name.startsWith("MTELap"), tank = name.equals("MTETankTFFT");
+            Arrays.fill(p.inventory.mainInventory,null);
+            p.inventory.mainInventory[0] = new ItemStack(AdvancedTerminal.ITEM);
+            Container menu = new TerminalContainer(p);
+            require(menu.enchantItem(p,9), "enable storage teardown");
+            ItemStack machine = controllerNamed(name);
+            require(((ItemBlock)machine.getItem()).placeBlockAt(machine,p,w,x,y,z,1,.5f,.5f,.5f,machine.getItemDamage()),
+                "storage controller " + name);
+            IGregTechTileEntity gt = (IGregTechTileEntity)w.getTileEntity(x,y,z);
+            gt.setFrontFacing(tank ? ForgeDirection.EAST : ForgeDirection.NORTH);
+            com.gtnewhorizon.structurelib.alignment.IAlignment alignment =
+                (com.gtnewhorizon.structurelib.alignment.IAlignment)gt.getMetaTileEntity();
+            int n = lsc ? 10 : tank ? kekztech.common.tileentities.MTETankTFFT.Field.values().length : 6;
+            int[] offset = new int[3];
+            for (int i = 0; i <= n; i++) {
+                int index = i == n ? 0 : i;
+                Block block = lsc ? kekztech.common.Blocks.lscLapotronicEnergyUnit
+                    : tank ? kekztech.common.Blocks.tfftStorageField : MTEPowerSubStation.getBlockFromTier(index+4);
+                int meta = lsc || tank ? index+1 : MTEPowerSubStation.getMetaFromTier(index+4);
+                int layer = i == n ? n+2 : i+1;
+                alignment.getExtendedFacing().getWorldOffset(tank ? new int[]{0,0,layer}
+                    : new int[]{0,-layer-(lsc ? 1 : 0),2},offset);
+                w.setBlock(x+offset[0],y+offset[1],z+offset[2],block,meta,3);
+            }
+            w.setBlock(x+1,y+2,z+1,Blocks.stone);
+            use(p,x,y,z,true);
+            use(p,x,y,z,true);
+            require(w.getTileEntity(x,y,z) == gt && w.getBlock(x+1,y+2,z+1)==Blocks.stone
+                && !w.isAirBlock(x+offset[0],y+offset[1],z+offset[2]), "protect gap, foreign block and controller "+name);
+            for (int i=0;i<n;i++) {
+                Block block = lsc ? kekztech.common.Blocks.lscLapotronicEnergyUnit
+                    : tank ? kekztech.common.Blocks.tfftStorageField : MTEPowerSubStation.getBlockFromTier(i+4);
+                int meta = lsc || tank ? i+1 : MTEPowerSubStation.getMetaFromTier(i+4);
+                ItemStack expected = new ItemStack(block,1,meta);
+                int amount = 0;
+                for (ItemStack s : p.inventory.mainInventory) if (s != null && expected.isItemEqual(s)) amount += s.stackSize;
+                require(amount == 1, name+" recovered meta "+meta+" count "+amount);
+            }
+            w.setBlockToAir(x+offset[0],y+offset[1],z+offset[2]);
+            w.setBlockToAir(x+1,y+2,z+1);
+            w.setBlockToAir(x,y,z);
+            log("PASS storage teardown " + name + " variants=" + n);
+        }
+        Arrays.fill(p.inventory.mainInventory,null);
+    }
+
+    private static void dismantleSpecialParts(EntityPlayerMP p, int x, int y, int z) {
+        World w = p.worldObj;
+        for (String name : new String[]{"MTELapotronicSuperCapacitor","TileEntitySpaceElevator"}) {
+            Arrays.fill(p.inventory.mainInventory,null);
+            p.inventory.mainInventory[0] = new ItemStack(AdvancedTerminal.ITEM);
+            Container menu = new TerminalContainer(p);
+            require(menu.enchantItem(p,9), "enable dismantling");
+            ItemStack model = controllerNamed(name);
+            require(((ItemBlock)model.getItem()).placeBlockAt(model,p,w,x,y,z,1,.5f,.5f,.5f,model.getItemDamage()),name);
+            IGregTechTileEntity gt = (IGregTechTileEntity)w.getTileEntity(x,y,z);
+            gt.setFrontFacing(ForgeDirection.NORTH);
+            if (name.equals("TileEntitySpaceElevator")) {
+                Block cable = GregTechAPI.sSpaceElevatorCable;
+                w.setBlock(x,y+22,z+3,cable,0,3);
+                w.setBlock(x+1,y+22,z+3,cable,0,3);
+                use(p,x,y,z,true);
+                require(w.isAirBlock(x,y+22,z+3) && w.getBlock(x+1,y+22,z+3)==cable, "only designated elevator cable");
+                w.setBlockToAir(x+1,y+22,z+3);
+                log("PASS space elevator cable, adjacent cable preserved");
+            } else {
+                kekztech.common.tileentities.MTELapotronicSuperCapacitor bank =
+                    (kekztech.common.tileentities.MTELapotronicSuperCapacitor)gt.getMetaTileEntity();
+                ItemStack trigger = new ItemStack(AdvancedTerminal.ITEM);
+                Settings.setChannel(trigger, Settings.HEIGHT, 6);
+                Settings.setChannel(trigger, Settings.GLASS, 5);
+                ((IConstructable)bank).construct(trigger,false);
+                Block cell = kekztech.common.Blocks.lscLapotronicEnergyUnit;
+                for (int row=2;row<=4;row++) for(int a=-1;a<=1;a++) for(int b=1;b<=3;b++)
+                    w.setBlock(x+a,y+row,z+b,cell,row==3?7:1,3);
+                machine(p,x-1,y,z,ItemList.Hatch_Energy_MV,ForgeDirection.NORTH);
+                machine(p,x+1,y,z,ItemList.Hatch_Dynamo_MV,ForgeDirection.NORTH);
+                machine(p,x+2,y,z,ItemList.Hatch_Maintenance,ForgeDirection.NORTH);
+                require(bank.checkStructure(true,gt),"formed mixed LSC");
+                use(p,x,y,z,true);
+                int iv=0,ev=0;
+                for(ItemStack item : p.inventory.mainInventory) if(item!=null) {
+                    if(item.isItemEqual(new ItemStack(cell,1,1))) iv+=item.stackSize;
+                    if(item.isItemEqual(new ItemStack(cell,1,7))) ev+=item.stackSize;
+                }
+                require(iv==18 && ev==9 && w.getTileEntity(x,y,z)==gt, "formed mixed LSC refund "+iv+"/"+ev);
+                log("PASS formed six-layer LSC, recovered 18 IV + 9 EV");
+            }
+            w.setBlockToAir(x,y,z);
+        }
+        Arrays.fill(p.inventory.mainInventory,null);
+    }
+
     private void exercise(EntityPlayerMP p) {
         World w = p.worldObj;
         ItemStack terminal = new ItemStack(AdvancedTerminal.ITEM);
@@ -1481,6 +1578,9 @@ public class TerminalValidation {
         p.inventory.currentItem = 0;
         p.inventory.mainInventory[0] = terminal;
         p.capabilities.isCreativeMode = false;
+        storageDismantle(p,(int)Math.floor(p.posX),185,(int)Math.floor(p.posZ));
+        dismantleSpecialParts(p,(int)Math.floor(p.posX),185,(int)Math.floor(p.posZ));
+        p.inventory.mainInventory[0] = terminal;
         Container container = new TerminalContainer(p);
         for (int action : new int[]{1,3,3,3,4,4,5,5}) require(container.enchantItem(p,action),"settings action "+action);
         Settings settings = new Settings(terminal);

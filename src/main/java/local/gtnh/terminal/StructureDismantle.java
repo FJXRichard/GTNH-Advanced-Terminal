@@ -20,6 +20,12 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
 import gregtech.api.metatileentity.implementations.MTEEnhancedMultiBlockBase;
 import gregtech.common.blocks.BlockFrameBox;
+import gtPlusPlus.xmod.gregtech.common.tileentities.machines.multi.storage.MTEPowerSubStation;
+import kekztech.common.tileentities.MTELapotronicSuperCapacitor;
+import kekztech.common.tileentities.MTETankTFFT;
+import gtnhintergalactic.tile.TileEntitySpaceElevatorCable;
+import gtnhintergalactic.tile.multi.elevator.ElevatorUtil;
+import gtnhintergalactic.tile.multi.elevator.TileEntitySpaceElevator;
 import net.minecraft.block.Block;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -58,6 +64,7 @@ public final class StructureDismantle {
         try {
             if (target instanceof MTEEnhancedMultiBlockBase) {
                 MTEEnhancedMultiBlockBase<?> machine = (MTEEnhancedMultiBlockBase<?>) target;
+                plan.storageCore(machine);
                 CHECKING.set(plan);
                 try {
                     supported = machine.checkStructure(true, machine.getBaseMetaTileEntity()) && plan.checked;
@@ -165,10 +172,49 @@ public final class StructureDismantle {
             }));
         }
 
+        // Storage controllers check actual cells independently of the projector's tier. A partially
+        // dismantled bank may no longer pass checkStructure or have its original height selected.
+        void storageCore(MTEEnhancedMultiBlockBase<?> machine) {
+            boolean lsc = machine instanceof MTELapotronicSuperCapacitor;
+            boolean tank = machine instanceof MTETankTFFT;
+            if (!lsc && !tank && !(machine instanceof MTEPowerSubStation)) return;
+            int limit = tank ? 13 : lsc ? 47 : 16;
+            int[] local = new int[3], offset = new int[3];
+            for (int layer = 1; layer <= limit; layer++) {
+                boolean found = false;
+                for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) {
+                    // TFFT extends backwards. The other two start above a one- or two-layer base.
+                    local[0] = a;
+                    local[1] = tank ? b : -(layer + (lsc ? 1 : 0));
+                    local[2] = tank ? layer : 2 + b;
+                    machine.getExtendedFacing().getWorldOffset(local, offset);
+                    int x = controller.xCoord + offset[0], y = controller.yCoord + offset[1],
+                        z = controller.zCoord + offset[2];
+                    if (y < 0 || y >= world.getHeight()) continue;
+                    if (!world.blockExists(x,y,z)) {
+                        unloaded = true;
+                        return;
+                    }
+                    Block block = world.getBlock(x,y,z);
+                    int meta = world.getBlockMetadata(x,y,z);
+                    boolean cell = lsc ? block == kekztech.common.Blocks.lscLapotronicEnergyUnit
+                            && meta > 0 && meta <= MTELapotronicSuperCapacitor.Capacitor.values().length
+                        : tank ? block == kekztech.common.Blocks.tfftStorageField
+                            && meta > 0 && meta <= MTETankTFFT.Field.values().length
+                        : MTEPowerSubStation.getCellTier(block,meta) >= 4;
+                    if (!cell || world.getTileEntity(x,y,z) != null) continue;
+                    found = true;
+                    cells.putIfAbsent(new ChunkCoordinates(x,y,z), new Cell(x,y,z,block,meta,null));
+                }
+                if (!found) break;
+            }
+        }
+
         void consider(Object machine, IStructureElement<Object> element, ItemStack chosen, int x, int y, int z,
             boolean verified) {
             if ((x == controller.xCoord && y == controller.yCoord && z == controller.zCoord)
                 || !world.blockExists(x, y, z) || world.isAirBlock(x, y, z)) return;
+            if (cells.containsKey(new ChunkCoordinates(x,y,z))) return;
             TileEntity tile = world.getTileEntity(x, y, z);
             Block block = world.getBlock(x, y, z);
             boolean hatch = TerminalItem.isHatchAt(tile);
@@ -178,7 +224,12 @@ public final class StructureDismantle {
             if (installed == null) return;
             // A formed structure already accepted its installed hatch. Placement filters may reject it
             // because the machine has met its quota for that hatch type.
-            boolean matches = (verified && hatch && !(element instanceof IStructureElementNoPlacement))
+            // ElevatorUtil's cable element provides a placement callback but no item list.
+            boolean cable = machine instanceof TileEntitySpaceElevator
+                && block == gregtech.api.GregTechAPI.sSpaceElevatorCable && meta == 0
+                && TileEntitySpaceElevatorCable.class.isInstance(tile)
+                && element.getClass().getEnclosingClass() == ElevatorUtil.class;
+            boolean matches = cable || (verified && hatch && !(element instanceof IStructureElementNoPlacement))
                 || accepts(element.getBlocksToPlace(machine, world, x, y, z, chosen, environment), installed);
             if (!matches) {
                 Map<String, Integer> channels = variants.getOrDefault(installed.getItem(), Collections.emptyMap())
@@ -187,6 +238,20 @@ public final class StructureDismantle {
                     ItemStack probe = chosen.copy();
                     channels.forEach((key, value) -> Settings.setChannel(probe, key, value));
                     matches = accepts(element.getBlocksToPlace(machine, world, x, y, z, probe, environment), installed);
+                }
+            }
+            // Master-tier blocks (e.g. steel steam components) need not have a registered subchannel.
+            // Require an exact native placement candidate, never a blanket "verified" or bounding-box match.
+            if (!matches && verified && tile == null && machine instanceof MTEEnhancedMultiBlockBase) {
+                ItemStack model = ((MTEEnhancedMultiBlockBase<?>)machine).getStackForm(1);
+                for (int level : StructureTiers.choices(model)) {
+                    if (level == chosen.stackSize) continue;
+                    ItemStack probe = chosen.copy();
+                    probe.stackSize = level;
+                    if (accepts(element.getBlocksToPlace(machine,world,x,y,z,probe,environment),installed)) {
+                        matches = true;
+                        break;
+                    }
                 }
             }
             if (matches) cells.putIfAbsent(new ChunkCoordinates(x, y, z), new Cell(x, y, z, block, meta, tile));
