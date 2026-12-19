@@ -14,6 +14,10 @@ public final class ClientGui extends AdvancedTerminal.Gui {
         if (Loader.isModLoaded("NotEnoughItems")) TerminalNei.register();
     }
     @Override
+    public void placementResult(int request, boolean placed) {
+        WorldProjection.receive(request, placed);
+    }
+    @Override
     public Object getClientGuiElement(int id, EntityPlayer player, World world, int x, int y, int z) {
         if (id == AdvancedTerminal.DISMANTLE_CONFIRM_GUI && holding(player)) {
             return new DismantleConfirmScreen(new TerminalContainer(player));

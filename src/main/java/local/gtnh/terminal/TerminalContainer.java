@@ -10,6 +10,8 @@ import net.minecraft.network.play.server.S2FPacketSetSlot;
 public class TerminalContainer extends Container {
     private final int slot;
     public int projectionReach = AdvancedTerminal.projectionReach;
+    /** Client-side barrier between a setting change and a projection built from that item. */
+    public int pendingActions;
 
     @Override public void addCraftingToCrafters(net.minecraft.inventory.ICrafting listener) {
         super.addCraftingToCrafters(listener);
@@ -19,6 +21,7 @@ public class TerminalContainer extends Container {
     @Override @cpw.mods.fml.relauncher.SideOnly(cpw.mods.fml.relauncher.Side.CLIENT)
     public void updateProgressBar(int id, int value) {
         if (id == 0) projectionReach = value;
+        if (id == 1 && pendingActions > 0) pendingActions--;
     }
 
     public TerminalContainer(EntityPlayer player) {
@@ -36,12 +39,14 @@ public class TerminalContainer extends Container {
     }
     @Override
     public boolean enchantItem(EntityPlayer player, int action) {
-        if (!(player instanceof EntityPlayerMP) || !canInteractWith(player) || action < 0 || (action > 9 && action != 17)) return false;
+        if (!(player instanceof EntityPlayerMP) || !canInteractWith(player) || action < 0
+            || (action > 9 && action != 17 && (action < Settings.BUILD || action > Settings.SPEED + 2))) return false;
         ItemStack held = player.getHeldItem();
         Settings.migrate(held);
         new Settings(held).adjust(held, action);
         player.inventory.markDirty();
         ((EntityPlayerMP) player).playerNetServerHandler.sendPacket(new S2FPacketSetSlot(0, 36 + slot, held));
+        ((EntityPlayerMP) player).sendProgressBarUpdate(this, 1, action);
         return true;
     }
 }

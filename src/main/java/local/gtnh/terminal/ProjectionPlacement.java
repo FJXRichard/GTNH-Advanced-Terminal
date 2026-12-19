@@ -40,10 +40,13 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
     private float hitX, hitY, hitZ;
     private boolean build, mirror;
     private int focus;
+    private int request, expectedX, expectedY, expectedZ;
+    private boolean committed;
 
     static void register() {
         network = NetworkRegistry.INSTANCE.newSimpleChannel("gtterm_place");
         network.registerMessage(ProjectionPlacement.class, ProjectionPlacement.class, 0, Side.SERVER);
+        network.registerMessage(Receipt.class, Receipt.class, 1, Side.CLIENT);
         FMLCommonHandler.instance().bus().register(new ProjectionPlacement());
     }
 
@@ -53,7 +56,16 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
 
     public static void send(ItemStack terminal, int dimension, MovingObjectPosition hit, ForgeDirection face,
             boolean build, int focus, boolean mirror) {
+        send(terminal, dimension, hit, face, build, focus, mirror, 0, 0, 0, 0);
+    }
+
+    public static void send(ItemStack terminal, int dimension, MovingObjectPosition hit, ForgeDirection face,
+            boolean build, int focus, boolean mirror, int request, int px, int py, int pz) {
         ProjectionPlacement p = new ProjectionPlacement();
+        p.request = request;
+        p.expectedX = px;
+        p.expectedY = py;
+        p.expectedZ = pz;
         p.focus = focus;
         p.mirror = mirror;
         p.x = hit.blockX;
@@ -75,6 +87,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         buf.writeInt(x).writeInt(y).writeInt(z).writeByte(side).writeByte(facing)
             .writeFloat(hitX).writeFloat(hitY).writeFloat(hitZ)
             .writeInt(dimension).writeInt(controller).writeInt(tier).writeBoolean(build).writeByte(focus).writeBoolean(mirror);
+        buf.writeInt(request).writeInt(expectedX).writeInt(expectedY).writeInt(expectedZ);
     }
 
     @Override public void fromBytes(ByteBuf buf) {
@@ -92,10 +105,29 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         build = buf.readBoolean();
         focus = buf.readByte();
         mirror = buf.readBoolean();
+        request = buf.readInt();
+        expectedX = buf.readInt();
+        expectedY = buf.readInt();
+        expectedZ = buf.readInt();
+    }
+
+    /** The receipt is about the controller. Shell construction may still be incomplete. */
+    public static final class Receipt implements IMessage, IMessageHandler<Receipt, IMessage> {
+        private int request;
+        private boolean placed;
+        public Receipt() {}
+        Receipt(int request, boolean placed) { this.request = request; this.placed = placed; }
+        @Override public void toBytes(ByteBuf buf) { buf.writeInt(request).writeBoolean(placed); }
+        @Override public void fromBytes(ByteBuf buf) { request = buf.readInt(); placed = buf.readBoolean(); }
+        @Override public IMessage onMessage(Receipt reply, MessageContext context) {
+            AdvancedTerminal.gui.placementResult(reply.request, reply.placed);
+            return null;
+        }
     }
 
     @Override public IMessage onMessage(ProjectionPlacement message, MessageContext context) {
-        pending.putIfAbsent(context.getServerHandler().playerEntity, message);
+        if (pending.putIfAbsent(context.getServerHandler().playerEntity, message) != null && message.request != 0)
+            return new Receipt(message.request, false);
         return null;
     }
 
@@ -114,7 +146,9 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             request.place(player);
         } catch (RuntimeException failure) {
             org.apache.logging.log4j.LogManager.getLogger(AdvancedTerminal.ID).warn("Projection placement failed", failure);
-            TerminalItem.say(player, "projectFailed");
+            TerminalItem.say(player, request.committed ? "projectShellFailed" : "projectFailed");
+        } finally {
+            if (request.request != 0) network.sendTo(new Receipt(request.request, request.committed), player);
         }
     }
 
@@ -160,6 +194,11 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             offset = shape.anchor(face, mirror, focus);
         }
         int px = anchor.posX - offset.posX, py = anchor.posY - offset.posY, pz = anchor.posZ - offset.posZ;
+        // Never place from client coordinates. They only veto a preview that has gone stale.
+        if (request != 0 && (px != expectedX || py != expectedY || pz != expectedZ)) {
+            TerminalItem.say(player, "projectChanged");
+            return;
+        }
         if (!world.blockExists(px,py,pz)
             || !world.isAirBlock(px,py,pz) || world.getTileEntity(px,py,pz) != null
             || !world.canPlaceEntityOnSide(GregTechAPI.sBlockMachines,px,py,pz,false,side,null,model)) {
@@ -188,7 +227,6 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             actual.stackSize = 1;
         }
         BlockSnapshot before = BlockSnapshot.getBlockSnapshot(world,px,py,pz);
-        boolean committed = false;
         TileEntity tile;
         IConstructable target;
         try {

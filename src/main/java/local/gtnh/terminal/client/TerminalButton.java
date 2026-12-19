@@ -14,6 +14,7 @@ final class TerminalButton extends GuiButton {
     private final int layoutWidth, layoutHeight;
     private final float scale;
     ItemStack icon;
+    boolean selected;
 
     TerminalButton(int id, int x, int y, int width, int height, String text, boolean dropdown, float scale) {
         super(id, x, y, Math.round(width * scale), Math.round(height * scale), text);
@@ -29,7 +30,8 @@ final class TerminalButton extends GuiButton {
         boolean hovered = mouseX >= xPosition && mouseX < xPosition + width
             && mouseY >= yPosition && mouseY < yPosition + height;
         TerminalTheme theme = TerminalTheme.current();
-        TerminalTheme.Surface surface = !enabled ? theme.disabled : hovered ? theme.hover : theme.normal;
+        TerminalTheme.Surface surface = !enabled ? theme.disabled : hovered ? theme.hover
+            : selected ? theme.disabled : theme.normal;
         GL11.glPushMatrix();
         GL11.glTranslatef(xPosition, yPosition, 0);
         GL11.glScalef(scale, scale, 1);
@@ -42,9 +44,18 @@ final class TerminalButton extends GuiButton {
 
     private void drawContent(Minecraft mc, TerminalTheme.Surface surface) {
         surface.drawFramed(mc, 0, 0, layoutWidth, layoutHeight);
-        int color = surface.text;
+        int color = selected && enabled ? surface.pressedText : surface.text;
         int textX = labelLeft() + (labelWidth() - mc.fontRenderer.getStringWidth(displayString)) / 2;
         int textY = (layoutHeight - 8) / 2;
+        if (selected) {
+            // Use the pack's own button face. A small pixel tick stays legible even in monochrome packs.
+            int x = icon == null ? textX - 11 : 4;
+            int y = layoutHeight / 2;
+            for (int i = 0; i < 7; i++) {
+                int top = y + 1 - Math.abs(i - 2);
+                drawRect(x + i, top, x + i + 1, top + 2, 0xff000000 | color);
+            }
+        }
         if (surface.shadow) mc.fontRenderer.drawStringWithShadow(displayString, textX, textY, color);
         else mc.fontRenderer.drawString(displayString, textX, textY, color);
         if (dropdown) {
@@ -61,7 +72,7 @@ final class TerminalButton extends GuiButton {
     }
 
     private int labelLeft() {
-        return icon == null ? 0 : LABEL_LEFT_WITH_ICON;
+        return icon != null ? LABEL_LEFT_WITH_ICON : selected ? 11 : 0;
     }
 
     int iconX() {

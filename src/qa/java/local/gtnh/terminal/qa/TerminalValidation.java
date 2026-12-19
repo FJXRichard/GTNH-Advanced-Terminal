@@ -92,6 +92,7 @@ public class TerminalValidation {
     private static final int QA_CASINGS = 4, QA_COILS = 5;
     private final boolean inventoryOnly = Boolean.getBoolean("terminal.validation.inventoryOnly");
     private final boolean legacyGui = Boolean.getBoolean("terminal.validation.legacyGui");
+    private final boolean keepTheme = Boolean.getBoolean("terminal.validation.keepTheme");
     private final boolean captureIcon = Boolean.getBoolean("terminal.validation.captureIcon");
     private int furnaceX, furnaceY, furnaceZ, inventoryTicks;
     private final String runId = UUID.randomUUID().toString();
@@ -110,6 +111,9 @@ public class TerminalValidation {
     private volatile boolean tierSynced;
     private int projectionX, projectionZ, projectionTicks;
     private volatile boolean projectionCaptured;
+    private volatile boolean movedBehind, rearCaptured, returnedFromRear;
+    private int rearTicks;
+    private boolean panelCaptured;
     private int placedX, placedZ;
     private boolean projectionDone;
     private final VetoController projectionVeto = new VetoController();
@@ -147,15 +151,17 @@ public class TerminalValidation {
                     mc.playerController.sendUseItem(mc.thePlayer,mc.theWorld,mc.thePlayer.getHeldItem());
                     stage = 42;
                 } else if (stage == 42 && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
-                    GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
-                    dragToSlot(ItemList.Machine_Multi_BlastFurnace.get(1), other.xPosition + other.width - 12,
-                        coil.yPosition - 26);
-                    clickButton(mc,13);
+                    GuiButton other = button(mc.currentScreen, 12);
+                    dragToSlot(ItemList.Machine_Multi_BlastFurnace.get(1), other.xPosition + 110, other.yPosition - 52);
+                    require(button(mc.currentScreen,18) != null, "NEI drop stays on home with direct projection");
                     clickButton(mc,18);
                     require(mc.currentScreen == null, "project closes terminal");
                     projectionTicks = 0;
                     stage = 43;
-                } else if (stage == 43 && projectionTicks > 55) {
+                } else if (stage == 43 && projectionTicks > 85) {
+                    mc.ingameGUI.getChatGUI().clearChatMessages();
+                    require(Arrays.stream(mc.gameSettings.keyBindings).anyMatch(k ->
+                        k.getKeyDescription().equals("terminal.key.edit")), "projection binding in vanilla controls");
                     require(mc.thePlayer.rayTrace(32,1f) != null && mc.thePlayer.rayTrace(32,1f).blockZ == projectionZ
                         && mc.thePlayer.rayTrace(32,1f).sideHit == 1, "projection aim " + mc.thePlayer.rayTrace(32,1f));
                     projectionMouse(-1,120);
@@ -172,19 +178,102 @@ public class TerminalValidation {
                     require(corners.size()==8, "eight distinct projection anchors");
                     net.minecraft.util.ChunkCoordinates corner = shape.anchor(ForgeDirection.EAST,true,1);
                     placedX = projectionX - corner.posX;
-                    placedZ = projectionZ - corner.posZ;
+                    placedZ = projectionZ - corner.posZ - 1;
+                    Method edit = view.getDeclaredMethod("openPanel");
+                    edit.setAccessible(true);
+                    edit.invoke(instance.get(null));
+                    require(mc.currentScreen != null && !mc.currentScreen.doesGuiPauseGame()
+                        && mc.currentScreen.getClass().getSimpleName().equals("ProjectionScreen"), "non-pausing editor over live world");
+                    GuiScreen panel = mc.currentScreen;
+                    require(isSelected(button(panel,10)) && !isSelected(button(panel,13)) && !isSelected(button(panel,14)),
+                        "only mirror indicates state, both placement buttons are actions");
+                    int width = panel.width, height = panel.height;
+                    panel.setWorldAndResolution(mc,320,240);
+                    for (int i = 0; i < 17; i++) {
+                        GuiButton b = button(panel,i);
+                        require(b != null && b.xPosition > 160 && b.yPosition >= 0 && b.xPosition+b.width <= 320
+                            && b.yPosition+b.height <= 240, "editor controls stay beside crosshair at minimum GUI size");
+                    }
+                    panel.setWorldAndResolution(mc,width,height);
+                    clickButton(mc,12);
+                    require(mc.currentScreen == null, "resume following without canceling projection");
+                    edit.invoke(instance.get(null));
+                    panel = mc.currentScreen;
+                    clickButton(mc,3); clickButton(mc,3); clickButton(mc,3);
+                    // Three blocks up the back wall still supports a corner. Above its top there must be no support.
+                    Field support = view.getDeclaredField("support");
+                    support.setAccessible(true);
+                    Object checked = support.get(instance.get(null));
+                    require(checked != null && button(panel,14).enabled, "accept visible lateral support at wall height");
+                    Field hit = checked.getClass().getDeclaredField("hit");
+                    hit.setAccessible(true);
+                    net.minecraft.util.MovingObjectPosition point = (net.minecraft.util.MovingObjectPosition)hit.get(checked);
+                    require(point.blockY == 163 && point.blockZ == projectionZ+3 && point.sideHit == ForgeDirection.NORTH.ordinal()
+                        && mc.theWorld.getBlock(point.blockX,point.blockY,point.blockZ) == GregTechAPI.sBlockCasings1,
+                        "actual casing face used as support: " + point);
+                    clickButton(mc,3); clickButton(mc,3);
+                    require(!button(panel,13).enabled && !button(panel,14).enabled, "floating unsupported pose cannot commit");
+                    log("PASS visible side support on adjacent GT casings, disabled placement above the wall");
+                    clickButton(mc,11);
+                    clickButton(mc,1); clickButton(mc,3); clickButton(mc,5);
+                    pose(placedX+1,161,placedZ+2);
+                    clickButton(mc,11);
+                    pose(placedX,160,placedZ+1);
+                    clickButton(mc,7);
+                    pose(placedX,160,placedZ+1);
+                    clickButton(mc,6);
+                    clickButton(mc,9); clickButton(mc,8);
+                    clickButton(mc,10); clickButton(mc,10);
+                    pose(placedX,160,placedZ+1);
+                    clickButton(mc,4);
+                    pose(placedX,160,placedZ);
+                    require(button(panel,14).enabled, "nudge re-acquires a visible support face");
                     log("12-block projected corner, controller " + placedX + ",160," + placedZ);
                     stage = 44;
-                } else if (stage == 44 && projectionCaptured && !sentVeto) {
+                } else if (stage == 44 && panelCaptured && !projectionCaptured && mc.currentScreen != null) {
+                    clickButton(mc,15);
+                    require(mc.currentScreen == null, "close editor to walk without unpinning");
+                    pose(placedX,160,placedZ);
+                } else if (stage == 44 && movedBehind && !rearCaptured
+                    && mc.thePlayer.posX < projectionX - 8 && ++rearTicks == 10) {
+                    require(mc.currentScreen == null, "movement keeps first-person world control");
+                    pose(placedX,160,placedZ);
+                    Class<?> view = local.gtnh.terminal.client.WorldProjection.class;
+                    Field singleton = view.getDeclaredField("INSTANCE");
+                    singleton.setAccessible(true);
+                    Method edit = view.getDeclaredMethod("openPanel");
+                    edit.setAccessible(true);
+                    edit.invoke(singleton.get(null));
+                    require(mc.currentScreen != null && button(mc.currentScreen,14).enabled,
+                        "reopened panel finds support from the rear");
+                    pose(placedX,160,placedZ);
+                } else if (stage == 44 && rearCaptured && !sentVeto && mc.currentScreen != null) {
+                    clickButton(mc,15);
+                } else if (stage == 44 && returnedFromRear && mc.thePlayer.posZ < projectionZ - 10 && !sentVeto) {
+                    pose(placedX,160,placedZ);
+                    log("PASS pinned position survives real server-side player movement behind machine and back");
                     sentVeto = true;
-                    local.gtnh.terminal.ProjectionPlacement.send(mc.thePlayer.getHeldItem(), mc.thePlayer.dimension,
-                        mc.thePlayer.rayTrace(32,1f), ForgeDirection.EAST, false, 1, true);
+                    mc.thePlayer.rotationYaw += 95;
+                    Class<?> view = local.gtnh.terminal.client.WorldProjection.class;
+                    Field singleton = view.getDeclaredField("INSTANCE");
+                    singleton.setAccessible(true);
+                    Method edit = view.getDeclaredMethod("openPanel");
+                    edit.setAccessible(true);
+                    edit.invoke(singleton.get(null));
+                    clickButton(mc,13);
+                    require(!button(mc.currentScreen,13).enabled && !button(mc.currentScreen,14).enabled,
+                        "place buttons disabled during pending request");
+                    clickButton(mc,15);
+                    projectionMouse(-1,120);
+                    projectionMouse(1,0);
+                    pose(placedX,160,placedZ);
                 } else if (stage == 44 && verifiedVeto && ++afterVeto == 20) {
                     log("Retry after rollback, aimed at " + mc.thePlayer.rayTrace(32,1f) + ", client air: "
                         + mc.theWorld.isAirBlock(placedX,160,placedZ));
-                    require(mc.thePlayer.rayTrace(32,1f) != null && mc.thePlayer.rayTrace(32,1f).blockY == 159
-                        && mc.thePlayer.rayTrace(32,1f).blockZ == projectionZ && mc.theWorld.isAirBlock(placedX,160,placedZ),
-                        "client resynchronized after rejected placement");
+                    pose(placedX,160,placedZ);
+                    require(mc.theWorld.isAirBlock(placedX,160,placedZ), "client resynchronized after rejected placement");
+                    log("PASS pinned world panel, nudge, pivot, restore, turn away, single pending request and failed placement retry");
+                    mc.thePlayer.rotationYaw -= 95;
                     stage = 45;
                     projectionMouse(1,0);
                 }
@@ -195,8 +284,9 @@ public class TerminalValidation {
             write("FAIL dismantle confirmation timed out at stage " + stage);
             stage = -1;
         }
-        if (stage == 19 && fluidDialog(mc) && (fluidThemeIndex < 0 || captured) && fluidThemeIndex < 2) {
-            selectTheme(mc, ++fluidThemeIndex);
+        if (stage == 19 && fluidDialog(mc) && (fluidThemeIndex < 0 || captured) && fluidThemeIndex < (keepTheme ? 0 : 2)) {
+            fluidThemeIndex++;
+            if (!keepTheme) selectTheme(mc, fluidThemeIndex);
             nextCapture(19);
         } else if (stage == 19 && captured && fluidDialog(mc)) {
             clientTicks = 0;
@@ -251,11 +341,10 @@ public class TerminalValidation {
                 clickButton(mc, 12);
                 require(optionCount(mc.currentScreen) > 0, "legacy channel list is available");
                 clickButton(mc, 13);
-                GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
-                int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+                GuiButton other = button(mc.currentScreen, 12);
+                int x = other.xPosition + 12, y = other.yPosition - 52;
                 ItemStack controller = ItemList.Machine_Multi_BlastFurnace.get(1);
                 require(dragToSlot(controller.copy(), x, y) == null, "legacy NEI drag");
-                clickButton(mc, 13);
                 click(mc, x, y, 1);
                 require(ControllerProfile.selected(mc.thePlayer.getHeldItem()) == null, "legacy clear");
                 write("PASS legacy inventory, terminal GUI, channel list, NEI drop and clear");
@@ -289,22 +378,50 @@ public class TerminalValidation {
                 && Settings.channel(mc.thePlayer.getHeldItem(), "pipe") == 3
                 && Settings.channel(mc.thePlayer.getHeldItem(), Settings.GLASS) == 2) {
             log("PASS native NEI C copy sends and synchronizes glass, pipe, item pipe and coil channels");
+            mc.ingameGUI.getChatGUI().clearChatMessages();
             mc.playerController.sendUseItem(mc.thePlayer,mc.theWorld,mc.thePlayer.getHeldItem());
             nextCapture(8);
         } else if (stage == 8 && captured && mc.thePlayer.openContainer instanceof TerminalContainer
                 && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
             require(button(mc.currentScreen, 12).width == 284, "300-pixel panel with eight-pixel margins");
-            require(button(mc.currentScreen, 10).height == 24 && button(mc.currentScreen, 11).height == 24,
-                "main item buttons leave room around a 16-pixel icon");
-            require(buttonIcon(button(mc.currentScreen, 10)) != null
-                && buttonIcon(button(mc.currentScreen, 11)) != null, "main settings show the current coil and glass");
-            require(button(mc.currentScreen, 17) != null && !button(mc.currentScreen, 17).displayString.isEmpty()
-                && button(mc.currentScreen, 17).yPosition > button(mc.currentScreen, 2).yPosition + button(mc.currentScreen, 2).height
-                && button(mc.currentScreen, 17).yPosition + button(mc.currentScreen, 17).height < button(mc.currentScreen, 4).yPosition,
-                "build mode is visible between repeats and shell options");
+            require(button(mc.currentScreen, 10) == null && button(mc.currentScreen, 11) == null
+                && !button(mc.currentScreen,18).enabled, "materials are separate and empty projection is disabled");
+            clickButton(mc,12);
+            require(!button(mc.currentScreen,10).enabled && buttonIcon(button(mc.currentScreen,40)) != null
+                && buttonIcon(button(mc.currentScreen,41)) != null, "materials show coil and glass icons without a controller");
+            clickButton(mc,40);
+            require(optionCount(mc.currentScreen) > 1, "open coil list");
+            require(isSelected(button(mc.currentScreen,42)) && !isSelected(button(mc.currentScreen,40)),
+                "highlight the copied coil instead of the default");
+            clickButton(mc,13);
+            require(button(mc.currentScreen,11) != null,"back from coil returns to materials");
+            clickButton(mc,13);
             checkControllerSlot(mc);
             nextCapture(24);
         } else if (stage == 24 && captured && controllerSynced) {
+            clickButton(mc,Settings.REPLACE);
+            stage = 50;
+            clientTicks = 0;
+        } else if (stage >= 50 && stage <= 54) {
+            if (++clientTicks > 180) { write("FAIL operation sync stage " + stage); stage = -1; return; }
+            if (((TerminalContainer)mc.thePlayer.openContainer).pendingActions > 0 || clientTicks < 4) return;
+            Settings state = new Settings(mc.thePlayer.getHeldItem());
+            int[] actions = {Settings.REPLACE, Settings.DISMANTLE, Settings.BUILD, Settings.SPEED+1, Settings.SPEED};
+            int action = actions[stage-50];
+            require(action >= Settings.SPEED ? state.buildMode.ordinal()==action-Settings.SPEED : state.operation()==action,
+                "explicit operation or speed acknowledged " + action);
+            require(button(mc.currentScreen,Settings.SPEED).visible == (state.operation()==Settings.BUILD),
+                "unrelated speed controls hidden during replacement and dismantling");
+            require(button(mc.currentScreen,4).visible == (state.operation()==Settings.BUILD)
+                && isSelected(button(mc.currentScreen,state.operation()))
+                && button(mc.currentScreen,18).enabled && !isSelected(button(mc.currentScreen,18)),
+                "active operation and relevant controls match the synchronized item");
+            if (stage < 54) {
+                clickButton(mc,actions[++stage-50]);
+                clientTicks = 0;
+                return;
+            }
+            log("PASS mutually exclusive operation tabs, speed presets and server synchronization");
             selectSecondTier(mc);
             clientTicks = 0;
             stage = 34;
@@ -313,7 +430,8 @@ public class TerminalValidation {
             clientTicks = 0;
             stage = 30;
         } else if (stage == 30 && controllerCleared) {
-            clickButton(mc, 11);
+            clickButton(mc,12);
+            clickButton(mc,41);
             nextCapture(13);
         } else if ((stage == 24 || stage == 30 || stage == 34) && ++clientTicks > 240) {
             write("FAIL controller slot change did not synchronize to server");
@@ -326,7 +444,16 @@ public class TerminalValidation {
             clickButton(mc, 40);
             editedGlass = Settings.channel(mc.thePlayer.getHeldItem(), Settings.GLASS);
             require(editedGlass > 0 && editedGlass != 2, "select specific glass in the second dropdown");
-            clickButton(mc, 12);
+            require(button(mc.currentScreen,11) != null && buttonIcon(button(mc.currentScreen,41)) != null,
+                "glass selection returns to materials with current icon");
+            clickButton(mc,41);
+            require(isSelected(button(mc.currentScreen,41)), "show selected glass voltage");
+            clickButton(mc,41);
+            require(isSelected(button(mc.currentScreen,40)), "show selected glass model");
+            escapeMenu(mc.currentScreen);
+            require(button(mc.currentScreen,11) == null, "Esc from glass model keeps the voltage page");
+            escapeMenu(mc.currentScreen);
+            require(button(mc.currentScreen,11) != null, "Esc from voltage goes back to materials");
             nextCapture(15);
         } else if (stage == 15 && captured) {
             clickOtherChannel(mc, "物品管道方块");
@@ -338,7 +465,7 @@ public class TerminalValidation {
                 "nine 24-pixel selection buttons fit above the footer");
             GuiButton lastRow = button(mc.currentScreen, 48);
             GuiButton pageDown = button(mc.currentScreen, 15);
-            int panelTop = button(mc.currentScreen, 13).yPosition - 6;
+            int panelTop = button(mc.currentScreen, 13).yPosition - 5;
             require(pageDown.yPosition - lastRow.yPosition - lastRow.height == 6
                 && panelTop + 280 - pageDown.yPosition - pageDown.height == 12,
                 "pagination has clearance above and below");
@@ -397,19 +524,12 @@ public class TerminalValidation {
                 } else {
                     selectTheme(mc);
                     if (themeIndex == 2) {
-                        clickButton(mc, 13);
                         clickButton(mc, 12);
-                        clickButton(mc, 15);
                     } else if (themeIndex == 3) {
-                        clickButton(mc, 13);
-                        clickButton(mc, 10);
+                        clickButton(mc, 40);
                     }
                     nextCapture(18);
                 }
-            } else if (mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen
-                && button(mc.currentScreen, 10) != null) {
-                clickButton(mc, 10);
-                clientTicks = 0;
             } else if (++clientTicks > 240) {
                 write("FAIL theme screen did not open");
                 stage = 10;
@@ -418,6 +538,20 @@ public class TerminalValidation {
             mc.shutdown();
         }
     }
+    private static void pose(int x,int y,int z) throws Exception {
+        Class<?> view = local.gtnh.terminal.client.WorldProjection.class;
+        Field singleton = view.getDeclaredField("INSTANCE");
+        singleton.setAccessible(true);
+        Object current = singleton.get(null);
+        Field locked = view.getDeclaredField("locked");
+        locked.setAccessible(true);
+        require(locked.getBoolean(current), "projection stays pinned");
+        Method coordinate = view.getDeclaredMethod("coordinate",int.class);
+        coordinate.setAccessible(true);
+        require((int)coordinate.invoke(current,0)==x && (int)coordinate.invoke(current,1)==y
+            && (int)coordinate.invoke(current,2)==z, "pinned coordinates " + x + " " + y + " " + z);
+    }
+
     private static void projectionMouse(int button, int wheel) throws Exception {
         net.minecraftforge.client.event.MouseEvent event = new net.minecraftforge.client.event.MouseEvent();
         for (String key : new String[]{"button", "buttonstate", "dwheel"}) {
@@ -509,6 +643,30 @@ public class TerminalValidation {
         click(mc, button.xPosition + button.width / 2, button.yPosition + button.height / 2);
     }
 
+    private static void escapeMenu(GuiScreen screen) {
+        for (Method method : screen.getClass().getDeclaredMethods()) {
+            if (!Arrays.equals(method.getParameterTypes(), new Class<?>[]{char.class, int.class})) continue;
+            try {
+                method.setAccessible(true);
+                method.invoke(screen, (char)0, org.lwjgl.input.Keyboard.KEY_ESCAPE);
+                return;
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("dispatch escape to terminal", e);
+            }
+        }
+        throw new AssertionError("terminal keyboard handler");
+    }
+
+    private static boolean isSelected(GuiButton button) {
+        try {
+            Field selected = button.getClass().getDeclaredField("selected");
+            selected.setAccessible(true);
+            return selected.getBoolean(button);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("read active option", e);
+        }
+    }
+
     private static void checkCompactOptions(Minecraft mc) {
         GuiScreen screen = mc.currentScreen;
         int width = screen.width;
@@ -530,8 +688,8 @@ public class TerminalValidation {
     }
 
     private void checkControllerSlot(Minecraft mc) {
-        GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
-        int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+        GuiButton other = button(mc.currentScreen, 12);
+        int x = other.xPosition+12, y = other.yPosition-52;
         ItemStack held = mc.thePlayer.getHeldItem();
         int originalGlass = Settings.channel(held, Settings.GLASS);
         ItemStack furnace = ItemList.Machine_Multi_BlastFurnace.get(1);
@@ -541,33 +699,38 @@ public class TerminalValidation {
         require(ControllerProfile.selected(held).isItemEqual(furnace)
             && ControllerProfile.channels(furnace).contains(Settings.COIL)
             && !ControllerProfile.channels(furnace).contains(Settings.HEIGHT)
-            && optionCount(mc.currentScreen) == 1, "furnace profile shows only coil");
+            && button(mc.currentScreen,18) != null, "furnace stays on home screen");
         require(mc.thePlayer.inventory.getItemStack() == null
             && Settings.channel(held, Settings.GLASS) == originalGlass, "virtual drag preserves cursor and channel settings");
-        clickButton(mc, 13);
     }
 
     private void selectSecondTier(Minecraft mc) {
-        GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
-        int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+        GuiButton other = button(mc.currentScreen, 12);
+        int x = other.xPosition+12, y = other.yPosition-52;
         click(mc, x, y);
         require(optionCount(mc.currentScreen) == 1, "left-click on the home slot opens the selected machine");
         clickButton(mc, 13);
         clickButton(mc, 12);
+        require(optionCount(mc.currentScreen)==1 && buttonIcon(button(mc.currentScreen,40))!=null, "machine-specific material");
+        clickButton(mc,11);
         require(optionCount(mc.currentScreen) > 9, "other structures still opens the general list with a selected machine");
+        clickButton(mc,10);
+        require(optionCount(mc.currentScreen)==1,"machine tab returns to only applicable materials");
         clickButton(mc, 13);
         ItemStack macerator = controllerNamed("MTEIndustrialMacerator");
         require(dragToSlot(macerator.copy(), x, y) == null, "drop tiered controller");
-        clickButton(mc, 40);
+        clickButton(mc,25);
         require(optionCount(mc.currentScreen) == 2, "two structural choices");
+        require(isSelected(button(mc.currentScreen,40)) && !isSelected(button(mc.currentScreen,41)),
+            "default structural tier is selected");
         clickButton(mc, 41);
         require(Settings.channel(mc.thePlayer.getHeldItem(), ControllerProfile.TIER) == 2, "choose T2");
-        clickButton(mc, 13);
+        require(button(mc.currentScreen,18) != null, "tier goes back to projection homepage");
     }
 
     private void finishControllerSlot(Minecraft mc) {
-        GuiButton other = button(mc.currentScreen, 12), coil = button(mc.currentScreen, 10);
-        int x = other.xPosition + other.width - 12, y = coil.yPosition - 26;
+        GuiButton other = button(mc.currentScreen, 12);
+        int x = other.xPosition+12, y = other.yPosition-52;
         log("PASS selected tier synchronized to server");
         ItemStack tower = ItemList.MegaDistillationTower.get(1);
         ItemStack held = mc.thePlayer.getHeldItem();
@@ -576,7 +739,26 @@ public class TerminalValidation {
             && ControllerProfile.selected(held).isItemEqual(tower)
             && ControllerProfile.channels(tower).contains(Settings.HEIGHT)
             && !ControllerProfile.channels(tower).contains(Settings.COIL)
-            && optionCount(mc.currentScreen) == 1, "switching controller refreshes channel list");
+            && button(mc.currentScreen,26).visible, "switching controller refreshes dimension settings");
+        clickButton(mc,26);
+        require(optionCount(mc.currentScreen)==1,"tower lists only height, not coil in dimensions");
+        clickButton(mc,40);
+        while (button(mc.currentScreen,15).enabled) clickButton(mc,15);
+        clickOtherChannel(mc, "输入频道值");
+        require(button(mc.currentScreen,16) != null, "manual dimension editor");
+        try {
+            Field field = mc.currentScreen.getClass().getDeclaredField("number");
+            field.setAccessible(true);
+            ((net.minecraft.client.gui.GuiTextField)field.get(mc.currentScreen)).setText("3a");
+            clickButton(mc,16);
+            require(button(mc.currentScreen,16) != null && Settings.channel(held, Settings.HEIGHT) == 0,
+                "invalid height has no effect");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("enter dimension", e);
+        }
+        escapeMenu(mc.currentScreen);
+        require(!button(mc.currentScreen,15).enabled, "Esc restores last page of height options");
+        escapeMenu(mc.currentScreen);
         clickButton(mc, 13);
         click(mc, x, y, 1);
         require(ControllerProfile.selected(held) == null && button(mc.currentScreen, 12) != null,
@@ -587,6 +769,9 @@ public class TerminalValidation {
             Field offset = mc.currentScreen.getClass().getDeclaredField("offset");
             offset.setAccessible(true);
             require(offset.getInt(mc.currentScreen) == 9, "machine channel pages advance by nine");
+            clickButton(mc,40);
+            escapeMenu(mc.currentScreen);
+            require(offset.getInt(mc.currentScreen) == 9, "return from a material restores the exact page");
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("read controller page", e);
         }
@@ -711,10 +896,19 @@ public class TerminalValidation {
     @SubscribeEvent
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
-        if (stage == 44 && !projectionCaptured && event.phase == TickEvent.Phase.END) {
+        if (stage == 44 && !panelCaptured && event.phase == TickEvent.Phase.END) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-2.0-panel.png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            panelCaptured = true;
+        } else if (stage == 44 && mc.currentScreen == null && !projectionCaptured && event.phase == TickEvent.Phase.END) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-world-projection.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
             projectionCaptured = true;
+        } else if (stage == 44 && rearTicks >= 10 && mc.currentScreen != null && !rearCaptured
+                && event.phase == TickEvent.Phase.END) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-2.0-rear.png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            rearCaptured = true;
         }
         if (stage == 29 && clientTicks >= 20 && event.phase == TickEvent.Phase.END
             && mc.currentScreen instanceof GuiInventory) {
@@ -723,13 +917,13 @@ public class TerminalValidation {
             stage = 10;
         }
         if (stage == 24 && !captured && event.phase == TickEvent.Phase.END) {
-            ScreenShotHelper.saveScreenshot(directory, "terminal-1.6.4-home-controller.png",
+            ScreenShotHelper.saveScreenshot(directory, "terminal-2.0-home.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
             captured = true;
         }
         if (stage == 19 && fluidThemeIndex >= 0 && clientTicks > 8 && !captured
             && event.phase == TickEvent.Phase.END && fluidDialog(mc)) {
-            ScreenShotHelper.saveScreenshot(directory, "terminal-1.5.2-fluid-" + THEME_NAMES[fluidThemeIndex] + ".png",
+            ScreenShotHelper.saveScreenshot(directory, "terminal-1.5.2-fluid-" + (keepTheme ? "current" : THEME_NAMES[fluidThemeIndex]) + ".png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
             captured = true;
         }
@@ -738,7 +932,7 @@ public class TerminalValidation {
             && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
             String screen = stage == 8 ? "main" : stage == 13 ? "glass-voltage" : stage == 14 ? "glass-model"
                 : stage == 15 ? "other" : "item-pipe";
-            String file = stage == 18 ? "terminal-1.4.4-theme-" + THEME_NAMES[themeIndex] : "terminal-1.4.4-" + screen;
+            String file = stage == 18 ? "terminal-2.0-theme-" + THEME_NAMES[themeIndex] : "terminal-2.0-" + screen;
             ScreenShotHelper.saveScreenshot(directory, file + ".png", mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
             captured = true;
         }
@@ -773,6 +967,19 @@ public class TerminalValidation {
             else if (controller == null) controllerCleared = true;
             return;
         }
+        if (stage == 44 && projectionCaptured && !movedBehind) {
+            // Move the actual server player to the opposite side. The camera always belongs to the player.
+            ((EntityPlayerMP)e.player).playerNetServerHandler.setPlayerLocation(
+                projectionX-8.5,161,projectionZ+.5,-90,6);
+            movedBehind = true;
+            return;
+        }
+        if (stage == 44 && rearCaptured && !returnedFromRear) {
+            ((EntityPlayerMP)e.player).playerNetServerHandler.setPlayerLocation(
+                projectionX+.5,161,projectionZ-11.5,0,12.32f);
+            returnedFromRear = true;
+            return;
+        }
         if (stage == 44 && projectionVeto.fired && !verifiedVeto) {
             MinecraftForge.EVENT_BUS.unregister(projectionVeto);
             if (!e.player.worldObj.isAirBlock(placedX,160,placedZ)
@@ -798,7 +1005,10 @@ public class TerminalValidation {
                     "controller and casing survival debit");
                 log("PASS world projection, wheel rotation, right-click placement and survival shell");
                 projectionDone = true;
-                stage = 1;
+                if (Boolean.getBoolean("terminal.validation.projectionOnly")) {
+                    write("PASS world projection");
+                    stage = 10;
+                } else stage = 1;
             } catch (Throwable failure) { stage = -1; failure.printStackTrace(); write("FAIL " + failure); }
             return;
         }
@@ -818,9 +1028,17 @@ public class TerminalValidation {
                 p.worldObj.setWorldTime(6000);
                 projectionX = (int)Math.floor(p.posX);
                 projectionZ = (int)Math.floor(p.posZ)+12;
-                for (int dz = -3; dz <= 0; dz++) p.worldObj.setBlock(projectionX,159,projectionZ+dz,Blocks.stone);
+                // A real machine bay, with obstructions beside the projected footprint.
+                for (int dx = -9; dx <= 4; dx++) for (int dz = -12; dz <= 4; dz++) {
+                    p.worldObj.setBlock(projectionX+dx,159,projectionZ+dz,Blocks.stonebrick);
+                    if ((dz == 3 && dx >= -4 && dx <= 2) || (dx == 3 && dz >= -5 && dz <= 2)) {
+                        for (int dy = 0; dy < 4; dy++) p.worldObj.setBlock(projectionX+dx,160+dy,projectionZ+dz,
+                            GregTechAPI.sBlockCasings1, 1, 3);
+                    }
+                }
                 p.worldObj.setBlock(projectionX-2,161,projectionZ+1,Blocks.stone);
                 p.worldObj.setBlock(projectionX,160,projectionZ-12,Blocks.stone);
+                p.worldObj.setBlock(projectionX-9,160,projectionZ-1,Blocks.stone);
                 p.playerNetServerHandler.setPlayerLocation(projectionX+.5,161,projectionZ-11.5,0,12.32f);
                 MinecraftForge.EVENT_BUS.register(projectionVeto);
                 Arrays.fill(p.inventory.mainInventory,null);

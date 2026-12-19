@@ -85,12 +85,22 @@ public final class ProjectionShape {
         return new ChunkCoordinates(xyz[0],xyz[1],xyz[2]);
     }
 
-    public ChunkCoordinates[] offsets(ForgeDirection direction, boolean mirror) {
+    public int width() { return right - left + 1; }
+    public int height() { return bottom - top + 1; }
+    public int depth() { return back - front + 1; }
+
+    public boolean sampled() { return cells.size() > 4096; }
+
+    public ChunkCoordinates[] preview(ForgeDirection direction, boolean mirror) {
         ExtendedFacing transform = facing(direction, mirror);
-        ChunkCoordinates[] result = new ChunkCoordinates[cells.size()];
+        // Sample before transforming. Rotating a large machine should never allocate
+        // hundreds of thousands of coordinates which will not be rendered.
+        int stride = Math.max(1,(cells.size()+4095)/4096);
+        ChunkCoordinates[] result = new ChunkCoordinates[(cells.size()+stride-1)/stride];
         int[] abc = new int[3], xyz = new int[3];
-        int index = 0;
+        int index = 0, visited = 0;
         for (ChunkCoordinates cell : cells) {
+            if (visited++ % stride != 0) continue;
             abc[0] = cell.posX;
             abc[1] = cell.posY;
             abc[2] = cell.posZ;

@@ -42,7 +42,24 @@ final class ChannelCatalog {
         }
     }
 
-    static Set<String> otherChannels(ItemStack held) {
+    static List<String> materials(ItemStack held, boolean onlyMachine) {
+        ItemStack controller = ControllerProfile.selected(held);
+        Set<String> channels = new TreeSet<>(machineChannels(controller));
+        if (!onlyMachine) {
+            channels.addAll(otherChannels(held));
+            channels.add(Settings.COIL);
+            channels.add(Settings.GLASS);
+        }
+        channels.remove(Settings.HEIGHT);
+        channels.remove(Settings.LENGTH);
+        List<String> sorted = new ArrayList<>();
+        if (channels.remove(Settings.COIL)) sorted.add(Settings.COIL);
+        if (channels.remove(Settings.GLASS)) sorted.add(Settings.GLASS);
+        sorted.addAll(channels);
+        return sorted;
+    }
+
+    private static Set<String> otherChannels(ItemStack held) {
         Set<String> channels = new TreeSet<>();
         for (GTStructureChannels channel : GTStructureChannels.values()) channels.add(channel.get());
         channels.addAll(ChannelDescription.getAll().keySet());
@@ -106,6 +123,13 @@ final class ChannelCatalog {
             if (tier != null) tiers.add(tier);
         }
         return tiers;
+    }
+
+    static Integer glassTier(int value) {
+        List<Pair<Block, Integer>> glasses = GlassTier.getGlassList();
+        if (value < 1 || value > glasses.size()) return null;
+        Pair<Block, Integer> glass = glasses.get(value - 1);
+        return GlassTier.getGlassBlockTier(glass.getLeft(), glass.getRight());
     }
 
     static ItemStack glassItem(int value) {

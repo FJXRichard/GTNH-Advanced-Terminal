@@ -28,6 +28,8 @@ public final class Settings {
     private static final String AE_TAG = "UseAE";
     static final String LINK_TAG = "MENetwork";
     public enum BuildMode { SMART, FAST, PRECISE }
+    public static final int BUILD = 19, REPLACE = 20, DISMANTLE = 21;
+    public static final int SPEED = 22;
     private static final String BUILD_TAG = "BuildMode";
     public final BuildMode buildMode;
     public final int coil;
@@ -53,6 +55,10 @@ public final class Settings {
 
     public HeatingCoilLevel material() {
         return HeatingCoilLevel.getFromTier((byte) coil);
+    }
+
+    public int operation() {
+        return dismantle ? DISMANTLE : replaceBlocks ? REPLACE : BUILD;
     }
 
     public static int channel(ItemStack stack, String name) {
@@ -94,6 +100,13 @@ public final class Settings {
             case 6: changeRepeat(stack, -10); break;
             case 7: changeRepeat(stack, 10); break;
             case 8: data(stack).setBoolean(AE_TAG, !useAE); break;
+            case BUILD: case REPLACE: case DISMANTLE:
+                data(stack).setBoolean(REPLACE_TAG, action == REPLACE);
+                data(stack).setBoolean(DISMANTLE_TAG, action == DISMANTLE);
+                break;
+            case SPEED: case SPEED + 1: case SPEED + 2:
+                data(stack).setInteger(BUILD_TAG, action - SPEED);
+                break;
             case 17:
                 data(stack).setInteger(BUILD_TAG, (buildMode.ordinal() + 1) % BuildMode.values().length);
                 break;

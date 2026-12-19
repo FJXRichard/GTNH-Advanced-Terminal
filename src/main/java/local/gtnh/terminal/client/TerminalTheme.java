@@ -14,7 +14,10 @@ import org.lwjgl.opengl.GL11;
 
 /** Draws with the installed UI textures and derives readable text from their active pixels. */
 final class TerminalTheme {
-    private static final int VANILLA_LABEL = 0x404040;
+    // DarkTextFix brightens vanilla gray in containers even when the active panel is light.
+    // Its reserved pure black stays dark. Dark panels still choose white below.
+    private static final int VANILLA_LABEL = TerminalTheme.class.getClassLoader()
+        .getResource("darktext/DarkTextHelper.class") == null ? 0x404040 : 0;
     private static final int VANILLA_BUTTON_TEXT = 0xe0e0e0;
     private static final int VANILLA_DISABLED_TEXT = 0xa0a0a0;
     private static final int VANILLA_HOVER_TEXT = 0xffffa0;
@@ -55,7 +58,7 @@ final class TerminalTheme {
     static final class Surface {
         private final ResourceLocation texture;
         private final int width, height;
-        final int fill, text;
+        final int fill, text, pressedText;
         final boolean shadow;
 
         private Surface(IResourceManager resources, ResourceLocation texture, int defaultWidth,
@@ -66,6 +69,7 @@ final class TerminalTheme {
             height = image == null ? defaultHeight : image.getHeight();
             fill = image == null ? defaultFill : image.getRGB(width / 2, height / 2) & 0xffffff;
             text = readable(fill, preferredText, disabled ? 3.0 : 4.5);
+            pressedText = disabled ? readable(fill, VANILLA_BUTTON_TEXT, 4.5) : text;
             shadow = luminance(text) > luminance(fill);
         }
 
