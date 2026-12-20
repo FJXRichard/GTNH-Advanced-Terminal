@@ -1,5 +1,7 @@
 package local.gtnh.terminal;
 
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -89,24 +91,70 @@ public final class ProjectionShape {
     public int height() { return bottom - top + 1; }
     public int depth() { return back - front + 1; }
 
-    public boolean sampled() { return cells.size() > 4096; }
+    // ExtendedFacing is an axis permutation with signs. Opposite corners remain opposite in XYZ.
+    public ProjectionBounds bounds(ForgeDirection direction, boolean mirror) {
+        ChunkCoordinates a = anchor(direction,mirror,1), b = anchor(direction,mirror,7);
+        return new ProjectionBounds(a.posX,a.posY,a.posZ,b.posX,b.posY,b.posZ);
+    }
 
-    public ChunkCoordinates[] preview(ForgeDirection direction, boolean mirror) {
-        ExtendedFacing transform = facing(direction, mirror);
-        // Sample before transforming. Rotating a large machine should never allocate
-        // hundreds of thousands of coordinates which will not be rendered.
-        int stride = Math.max(1,(cells.size()+4095)/4096);
-        ChunkCoordinates[] result = new ChunkCoordinates[(cells.size()+stride-1)/stride];
+    public static final class Preview {
+        public final ChunkCoordinates[] offsets;
+        public final int count;
+        private Preview(int count) {
+            this.count = count;
+            offsets = new ChunkCoordinates[Math.min(4096,count)];
+        }
+        public boolean sampled() { return count > offsets.length; }
+    }
+
+    // Each index holds references to the unsampled local cells. Build only the axes the user visits.
+    private final ChunkCoordinates[][] ordered = new ChunkCoordinates[3][];
+    private ChunkCoordinates[] all;
+
+    private static int lowerBound(ChunkCoordinates[] index, int axis, int value) {
+        int lo = 0, hi = index.length;
+        while (lo < hi) {
+            int mid = (lo+hi) >>> 1;
+            if (ProjectionBounds.component(index[mid],axis) < value) lo = mid+1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    /** Cut in world axes, relative to the controller, before applying the rendering budget. */
+    public Preview preview(ForgeDirection direction, boolean mirror, int axis, int first, int last) {
+        ExtendedFacing transform = facing(direction,mirror);
+        if (all == null) all = cells.toArray(new ChunkCoordinates[0]);
+        ChunkCoordinates[] source = all;
+        int from = 0, to = all.length;
         int[] abc = new int[3], xyz = new int[3];
-        int index = 0, visited = 0;
-        for (ChunkCoordinates cell : cells) {
-            if (visited++ % stride != 0) continue;
+        ProjectionBounds bounds = bounds(direction,mirror);
+        if (first > bounds.min(axis) || last < bounds.max(axis)) {
+            for (int i = 0; i < 3; i++) {
+                abc[i] = 1;
+                transform.getWorldOffset(abc,xyz);
+                abc[i] = 0;
+                if (xyz[axis] == 0) continue;
+                final int local = i;
+                if (ordered[i] == null) {
+                    ordered[i] = all.clone();
+                    Arrays.sort(ordered[i], Comparator.comparingInt(p -> ProjectionBounds.component(p,local)));
+                }
+                source = ordered[i];
+                from = lowerBound(source,i,xyz[axis] > 0 ? first : -last);
+                to = lowerBound(source,i,(xyz[axis] > 0 ? last : -first) + 1);
+                break;
+            }
+        }
+        Preview preview = new Preview(to-from);
+        for (int i = 0; i < preview.offsets.length; i++) {
+            ChunkCoordinates cell = source[from + (int)((long)i * preview.count / preview.offsets.length)];
             abc[0] = cell.posX;
             abc[1] = cell.posY;
             abc[2] = cell.posZ;
-            transform.getWorldOffset(abc, xyz);
-            result[index++] = new ChunkCoordinates(xyz[0], xyz[1], xyz[2]);
+            transform.getWorldOffset(abc,xyz);
+            preview.offsets[i] = new ChunkCoordinates(xyz[0],xyz[1],xyz[2]);
         }
-        return result;
+        return preview;
     }
 }

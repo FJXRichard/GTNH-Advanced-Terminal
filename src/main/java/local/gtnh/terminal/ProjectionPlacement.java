@@ -35,7 +35,7 @@ import net.minecraftforge.event.ForgeEventFactory;
 /** Only the clicked support and orientation cross the wire. The server supplies all blocks and settings. */
 public final class ProjectionPlacement implements IMessage, IMessageHandler<ProjectionPlacement, IMessage> {
     private static final Map<EntityPlayerMP, ProjectionPlacement> pending = new ConcurrentHashMap<>();
-    private static SimpleNetworkWrapper network;
+    static SimpleNetworkWrapper network;
     private int x, y, z, side, facing, dimension, controller, tier;
     private float hitX, hitY, hitZ;
     private boolean build, mirror;
@@ -47,6 +47,8 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         network = NetworkRegistry.INSTANCE.newSimpleChannel("gtterm_place");
         network.registerMessage(ProjectionPlacement.class, ProjectionPlacement.class, 0, Side.SERVER);
         network.registerMessage(Receipt.class, Receipt.class, 1, Side.CLIENT);
+        network.registerMessage(ReferenceQuery.class, ReferenceQuery.class, 2, Side.SERVER);
+        network.registerMessage(ReferenceQuery.Answer.class, ReferenceQuery.Answer.class, 3, Side.CLIENT);
         FMLCommonHandler.instance().bus().register(new ProjectionPlacement());
     }
 
@@ -131,15 +133,17 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         return null;
     }
 
-    static void clear() { pending.clear(); }
+    static void clear() { pending.clear(); ReferenceQuery.pending.clear(); }
 
     @SubscribeEvent public void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         pending.remove(event.player);
+        ReferenceQuery.pending.remove(event.player);
     }
 
     @SubscribeEvent public void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.START || !(event.player instanceof EntityPlayerMP)) return;
         EntityPlayerMP player = (EntityPlayerMP)event.player;
+        ReferenceQuery.tick(player);
         ProjectionPlacement request = pending.remove(player);
         if (request == null) return;
         try {

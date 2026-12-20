@@ -1,11 +1,10 @@
 package local.gtnh.terminal.client;
 
 import org.lwjgl.opengl.GL11;
-import cpw.mods.fml.client.registry.ClientRegistry;
 import local.gtnh.terminal.Settings;
-import net.minecraft.client.settings.GameSettings;
 import org.lwjgl.input.Keyboard;
 import cpw.mods.fml.common.gameevent.InputEvent;
+import cpw.mods.fml.client.registry.ClientRegistry;
 import net.minecraft.client.settings.KeyBinding;
 
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -15,7 +14,11 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 import local.gtnh.terminal.ControllerProfile;
 import local.gtnh.terminal.ProjectionPlacement;
 import local.gtnh.terminal.ProjectionShape;
+import local.gtnh.terminal.ReferenceQuery;
+import net.minecraft.client.gui.GuiIngameMenu;
+import net.minecraftforge.client.event.GuiOpenEvent;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.entity.Entity;
 import net.minecraft.item.ItemStack;
@@ -37,14 +40,19 @@ public final class WorldProjection {
     private static final ForgeDirection[] FACES = {ForgeDirection.NORTH, ForgeDirection.EAST,
         ForgeDirection.SOUTH, ForgeDirection.WEST};
     private final Minecraft mc = Minecraft.getMinecraft();
+    private final KeyBinding previousLayer = new KeyBinding("terminal.key.previousLayer", Keyboard.KEY_NONE, "terminal.keys");
+    private final KeyBinding nextLayer = new KeyBinding("terminal.key.nextLayer", Keyboard.KEY_NONE, "terminal.keys");
+    AlignmentSession alignment;
+    private volatile ReferenceQuery.Answer response;
     private ProjectionShape shape;
+    private ProjectionLayers layers;
+    private boolean sampled;
     private World world;
     private ItemStack held;
     private int slot, rotation, x, y, z;
     private ChunkCoordinates[] cells;
     private byte[] occupancy;
     private int scanX, scanY, scanZ, scanTicks;
-    static final KeyBinding EDIT = new KeyBinding("terminal.key.edit", Keyboard.KEY_K, "terminal.title");
     private boolean blocked, mirror, locked;
     private int focus, reach;
     private ChunkCoordinates anchor;
@@ -58,7 +66,8 @@ public final class WorldProjection {
     private boolean startMirror;
 
     static void register() {
-        ClientRegistry.registerKeyBinding(EDIT);
+        ClientRegistry.registerKeyBinding(INSTANCE.previousLayer);
+        ClientRegistry.registerKeyBinding(INSTANCE.nextLayer);
         MinecraftForge.EVENT_BUS.register(INSTANCE);
         FMLCommonHandler.instance().bus().register(INSTANCE);
     }
@@ -90,6 +99,8 @@ public final class WorldProjection {
         focus = 0;
         mirror = false;
         shape = next;
+        layers = new ProjectionLayers();
+        alignment = new AlignmentSession(this);
         world = mc.theWorld;
         held = terminal.copy();
         slot = mc.thePlayer.inventory.currentItem;
@@ -99,6 +110,7 @@ public final class WorldProjection {
     }
 
     private void rotate(int index) {
+        int[] deviation = locked ? alignment.deviation() : null;
         rotation = index & 3;
         ChunkCoordinates next = shape.anchor(FACES[rotation], mirror, focus);
         if (locked) {
@@ -107,13 +119,71 @@ public final class WorldProjection {
             z += anchor.posZ - next.posZ;
         }
         anchor = next;
-        cells = shape.preview(FACES[rotation], mirror);
-        occupancy = new byte[cells.length];
+        layers.orient(shape.bounds(FACES[rotation],mirror));
+        refreshLayers();
+        if (deviation != null) alignment.rotated(deviation);
+        else changed();
+    }
+
+    final class Pose {
+        final int a = x, b = y, c = z, turn = rotation, pivot = focus;
+        final boolean flipped = mirror, pinned = locked;
+        final ProjectionLayers slice = new ProjectionLayers(layers);
+    }
+
+    Pose snapshot() { return new Pose(); }
+
+    void restore(Pose pose) {
+        locked = false;
+        layers = new ProjectionLayers(pose.slice);
+        focus = pose.pivot;
+        mirror = pose.flipped;
+        x = pose.a; y = pose.b; z = pose.c;
+        rotate(pose.turn);
+        locked = pose.pinned;
         changed();
+    }
+
+    int reach() { return reach; }
+    ForgeDirection face() { return FACES[rotation]; }
+    int nextId() {
+        if (++sequence <= 0) sequence = 1;
+        return sequence;
+    }
+
+    static void reference(ReferenceQuery.Answer answer) { INSTANCE.response = answer; }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void pause(GuiOpenEvent event) {
+        if (event.gui instanceof GuiIngameMenu && active() && alignment.picking())
+            event.gui = alignment.returnScreen();
+    }
+
+    ProjectionLayers layers() { return layers; }
+
+    void refreshLayers() {
+        ProjectionShape.Preview preview = shape.preview(FACES[rotation], mirror, layers.axis(), layers.first(), layers.last());
+        cells = preview.offsets;
+        sampled = preview.sampled();
+        occupancy = new byte[cells.length];
+        obstacle = null;
+        scanTicks = 0;
+    }
+
+    boolean layerKey(int key) {
+        if (key == Keyboard.KEY_NONE || pending()) return false;
+        if (key == previousLayer.getKeyCode()) layers.step(-1);
+        else if (key == nextLayer.getKeyCode()) layers.step(1);
+        else return false;
+        refreshLayers();
+        return true;
     }
 
     private void clear() {
         shape = null;
+        layers = null;
+        alignment = null;
+        response = null;
         cells = null;
         occupancy = null;
         world = null;
@@ -138,6 +208,9 @@ public final class WorldProjection {
     @SubscribeEvent public void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (active()) {
+            ReferenceQuery.Answer result = response;
+            if (result != null) response = null;
+            alignment.tick(result);
             if (scanTicks > 0) scanTicks--;
             if (feedbackTicks > 0) feedbackTicks--;
             if (pending()) {
@@ -153,21 +226,22 @@ public final class WorldProjection {
         if (shape == null && mc.currentScreen instanceof ProjectionScreen) mc.displayGuiScreen(null);
     }
 
-    private void notice(String key) {
-        feedback = tr(key);
+    void notice(String key) { feedback(tr(key)); }
+
+    void feedback(String text) {
+        feedback = text;
         feedbackTicks = 70;
     }
 
     @SubscribeEvent public void key(InputEvent.KeyInputEvent event) {
         if (mc.currentScreen != null || !active() || !Keyboard.getEventKeyState() || Keyboard.isRepeatEvent()) return;
+        if (alignment.picking()) return;
         int key = Keyboard.getEventKey();
-        if (key != 0 && key == EDIT.getKeyCode()) {
-            openPanel();
-        } else if (key == Keyboard.KEY_TAB && !pending()) {
+        if (key == Keyboard.KEY_TAB && !pending()) {
             KeyBinding.setKeyBindState(Keyboard.KEY_TAB, false);
-            if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) cycle(-1);
+            if (GuiScreen.isShiftKeyDown()) cycle(-1);
             else nextFocus();
-        }
+        } else layerKey(key);
     }
 
     private void nextFocus() { cycle(1); }
@@ -194,12 +268,14 @@ public final class WorldProjection {
     }
 
     void follow() {
+        alignment = new AlignmentSession(this);
         locked = false;
         support = null;
         changed();
     }
 
     void reset() {
+        alignment = new AlignmentSession(this);
         locked = false;
         x = startX; y = startY; z = startZ;
         focus = startFocus; mirror = startMirror;
@@ -209,9 +285,11 @@ public final class WorldProjection {
     }
 
     void move(ForgeDirection direction) {
-        x += direction.offsetX;
-        y += direction.offsetY;
-        z += direction.offsetZ;
+        alignment.nudge(direction,GuiScreen.isShiftKeyDown());
+    }
+
+    void position(int a, int b, int c) {
+        x = a; y = b; z = c;
         changed();
     }
 
@@ -262,15 +340,14 @@ public final class WorldProjection {
     int coordinate(int axis) { return axis == 0 ? x : axis == 1 ? y : z; }
 
     void confirm(boolean build) {
-        if (pending() || !active() || !aim()) return;
+        if (pending() || !active() || alignment.editing() || !aim()) return;
         if (build && !buildAllowed) { notice("projectMode"); return; }
         if (blocked) return;
         if (locked) checkSupport();
         else lock();
         if (support == null) return;
         feedbackTicks = receipt = 0;
-        if (++sequence <= 0) sequence = 1;
-        waiting = sequence;
+        waiting = nextId();
         waitTicks = 200;
         ProjectionPlacement.send(held, mc.thePlayer.dimension, support.hit, FACES[rotation], build,
             support.focus, mirror, waiting,x,y,z);
@@ -279,10 +356,14 @@ public final class WorldProjection {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void mouse(MouseEvent event) {
         if (mc.currentScreen != null || !active()) return;
-        if (event.button >= 3 && EDIT.getKeyCode() == event.button - 100) {
-            event.setCanceled(true);
-            if (event.buttonstate) openPanel();
-        } else if (event.dwheel != 0) {
+        if (alignment.picking()) {
+            if (event.dwheel != 0 || event.button >= 0 && event.button <= 2) {
+                event.setCanceled(true);
+                if (event.buttonstate) alignment.click(event.button);
+            }
+            return;
+        }
+        if (event.dwheel != 0) {
             event.setCanceled(true);
             if (!pending()) turn(Integer.signum(event.dwheel));
         } else if (event.buttonstate && event.button >= 0 && event.button <= 2) {
@@ -290,7 +371,8 @@ public final class WorldProjection {
             if (pending()) return;
             if (event.button == 0) clear();
             else if (event.button == 2) flip();
-            else confirm(!mc.thePlayer.isSneaking());
+            else if (GuiScreen.isShiftKeyDown()) confirm(buildAllowed);
+            else openPanel();
         }
     }
 
@@ -316,10 +398,16 @@ public final class WorldProjection {
         if (event.type != RenderGameOverlayEvent.ElementType.ALL || mc.currentScreen != null || !active()) return;
         int right = event.resolution.getScaledWidth() - 5;
         int row = event.resolution.getScaledHeight() - 72;
-        String key = EDIT.getKeyCode() == 0 ? tr("bindEdit") : GameSettings.getKeyDisplayString(EDIT.getKeyCode());
+        if (alignment.picking()) {
+            row = message(tr("alignPickHelp"),right,row);
+            row = message("§e" + alignment.pickLabel(),right,row);
+            if (alignment.hint != null) message(alignment.hint,right,row);
+            return;
+        }
         row = message(tr(buildAllowed ? "projectHelp" : "onlyHelp"), right, row);
-        row = message("§e" + key + " " + tr(locked ? "fineTune" : "lockEdit") + "   §f" + tr("focusHelp"), right, row);
-        if (shape.sampled()) row = message(tr("projectSample"), right, row);
+        row = message("§e" + tr(locked ? "fineTune" : "lockEdit") + "   §f" + tr("focusHelp"), right, row);
+        if (!layers.full()) row = message("§f" + layers.hud(coordinate(layers.axis())),right,row);
+        if (sampled) row = message(tr("projectSample"), right, row);
         if (!ready() || obstacle != null || feedbackTicks > 0) message(status(), right, row);
     }
 
@@ -390,12 +478,15 @@ public final class WorldProjection {
                     mesh.startDrawingQuads();
                 }
             }
-            mesh.setColorRGBA_I(blocked ? 0xff2737 : 0xffbd24, 150);
-            box(mesh, -.012,-.012,-.012,1.012,1.012,1.012);
             ForgeDirection f = FACES[rotation];
-            mesh.setColorRGBA_I(0xffffca, 230);
-            double dx = .53 * f.offsetX, dz = .53 * f.offsetZ;
-            box(mesh,.32+dx,.32,.32+dz,.68+dx,.68,.68+dz);
+            boolean controllerVisible = layers.first() <= 0 && layers.last() >= 0;
+            if (controllerVisible) {
+                mesh.setColorRGBA_I(blocked ? 0xff2737 : 0xffbd24, 150);
+                box(mesh, -.012,-.012,-.012,1.012,1.012,1.012);
+                mesh.setColorRGBA_I(0xffffca, 230);
+                double dx = .53 * f.offsetX, dz = .53 * f.offsetZ;
+                box(mesh,.32+dx,.32,.32+dz,.68+dx,.68,.68+dz);
+            }
             mesh.draw();
             GL11.glLineWidth(1.0f);
             mesh.startDrawing(GL11.GL_LINES);
@@ -408,25 +499,33 @@ public final class WorldProjection {
             mesh.draw();
             GL11.glLineWidth(2.0f);
             mesh.startDrawing(GL11.GL_LINES);
-            mesh.setColorRGBA_I(blocked ? 0xff2737 : 0xffda47, 255);
-            outline(mesh, 0, 0, 0);
-            // A direction chevron remains legible from above when the front face is hidden.
-            double tx = .5 + f.offsetX * 1.16, tz = .5 + f.offsetZ * 1.16;
-            for (int side = -1; side <= 1; side += 2) {
-                mesh.addVertex(tx, .52, tz);
-                mesh.addVertex(.5 + .68*f.offsetX + side*.31*f.offsetZ, .52,
-                    .5 + .68*f.offsetZ + side*.31*f.offsetX);
+            if (controllerVisible) {
+                mesh.setColorRGBA_I(blocked ? 0xff2737 : 0xffda47, 255);
+                outline(mesh, 0, 0, 0);
+                // A direction chevron remains legible from above when the front face is hidden.
+                double tx = .5 + f.offsetX * 1.16, tz = .5 + f.offsetZ * 1.16;
+                for (int side = -1; side <= 1; side += 2) {
+                    mesh.addVertex(tx, .52, tz);
+                    mesh.addVertex(.5 + .68*f.offsetX + side*.31*f.offsetZ, .52,
+                        .5 + .68*f.offsetZ + side*.31*f.offsetX);
+                }
             }
-            if (locked && support != null) {
+            if (locked && support != null && layers.full()) {
                 MovingObjectPosition h = support.hit;
                 mesh.setColorRGBA_I(0xffffff, 230);
                 outline(mesh,h.blockX-x,h.blockY-y,h.blockZ-z);
             }
-            if (focus != 0) {
+            if (focus != 0 && layers.includes(anchor)) {
                 mesh.setColorRGBA_I(0x68ff59, 255);
                 outline(mesh,anchor.posX,anchor.posY,anchor.posZ);
             }
             mesh.draw();
+            if (alignment.editing()) {
+                GL11.glLineWidth(1f);
+                mesh.startDrawing(GL11.GL_LINES);
+                alignment.outline(mesh,x,y,z);
+                mesh.draw();
+            }
         } finally {
             GL11.glPopAttrib();
             GL11.glPopMatrix();

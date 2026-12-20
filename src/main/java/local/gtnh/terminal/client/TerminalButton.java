@@ -47,7 +47,7 @@ final class TerminalButton extends GuiButton {
         int color = selected && enabled ? surface.pressedText : surface.text;
         int textX = labelLeft() + (labelWidth() - mc.fontRenderer.getStringWidth(displayString)) / 2;
         int textY = (layoutHeight - 8) / 2;
-        if (selected) {
+        if (selected && layoutWidth >= 25) {
             // Use the pack's own button face. A small pixel tick stays legible even in monochrome packs.
             int x = icon == null ? textX - 11 : 4;
             int y = layoutHeight / 2;
@@ -72,7 +72,7 @@ final class TerminalButton extends GuiButton {
     }
 
     private int labelLeft() {
-        return icon != null ? LABEL_LEFT_WITH_ICON : selected ? 11 : 0;
+        return icon != null ? LABEL_LEFT_WITH_ICON : selected && layoutWidth >= 25 ? 11 : 0;
     }
 
     int iconX() {

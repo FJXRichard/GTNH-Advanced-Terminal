@@ -165,7 +165,7 @@ public final class Settings {
         // The LINAC's UI advertises physical length, but its constructor uses a relative slice index.
         applyRepeat(result, structure, LENGTH, target instanceof MTELINAC);
         int tier = channel(held, ControllerProfile.TIER);
-        if (tier > 1 && tier <= StructureTiers.MAX_INPUT && structure != null) {
+        if (tier >= 1 && tier <= StructureTiers.MAX_INPUT && structure != null) {
             ItemStack selected = ControllerProfile.selected(held);
             if (selected != null && id == selected.getItemDamage()
                 && StructureTiers.choices(selected).contains(tier)) {

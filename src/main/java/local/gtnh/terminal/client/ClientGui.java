@@ -14,6 +14,10 @@ public final class ClientGui extends AdvancedTerminal.Gui {
         if (Loader.isModLoaded("NotEnoughItems")) TerminalNei.register();
     }
     @Override
+    public void referenceResult(local.gtnh.terminal.ReferenceQuery.Answer result) {
+        WorldProjection.reference(result);
+    }
+    @Override
     public void placementResult(int request, boolean placed) {
         WorldProjection.receive(request, placed);
     }

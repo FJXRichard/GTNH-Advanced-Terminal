@@ -207,17 +207,13 @@ public final class TerminalScreen extends TerminalPanelScreen {
             }
         } else if (view == Menu.TIERS) {
             ItemStack controller = ControllerProfile.selected(held());
-            int currentTier = Math.max(1, Settings.channel(held(), ControllerProfile.TIER));
+            boolean replacing = new Settings(held()).replaceBlocks;
+            int selected = Settings.channel(held(), ControllerProfile.TIER);
+            int currentTier = replacing ? selected : Math.max(1, selected);
+            if (replacing) options.add(new Option(tr("keepTier"), null, currentTier == 0, () -> selectTier(controller, 0)));
             for (int value : StructureTiers.choices(controller)) {
-                options.add(new Option(tierLabel(controller, value), null, value == currentTier, () -> {
-                    if (!ItemStack.areItemStacksEqual(controller, ControllerProfile.selected(held()))) {
-                        open(Menu.MAIN);
-                        return;
-                    }
-                    channelMenu = Menu.MAIN;
-                    channelPage = 0;
-                    select(ControllerProfile.TIER, value == 1 ? 0 : value);
-                }));
+                options.add(new Option(tierLabel(controller, value), null, value == currentTier,
+                    () -> selectTier(controller, value)));
             }
         } else if (view == Menu.GLASS_TIER) {
             int current = Settings.channel(held(), Settings.GLASS);
@@ -242,6 +238,16 @@ public final class TerminalScreen extends TerminalPanelScreen {
             if (!Settings.GLASS.equals(channel) && !farmGroup) options.add(new Option(tr("manual"), () -> { numberPage = offset; open(Menu.NUMBER); }));
         }
         rebuild();
+    }
+
+    private void selectTier(ItemStack controller, int value) {
+        if (!ItemStack.areItemStacksEqual(controller, ControllerProfile.selected(held()))) {
+            open(Menu.MAIN);
+            return;
+        }
+        channelMenu = Menu.MAIN;
+        channelPage = 0;
+        select(ControllerProfile.TIER, value);
     }
 
     private static String tierLabel(ItemStack controller, int value) {
@@ -590,8 +596,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
             line(tr("speed"), PADDING, MODE_Y+7);
             line(tr("shell"), PADDING, SHELL_Y+7);
         } else {
-            line(tr(state.dismantle ? "keepController" : "swapTarget"), PADDING, MODE_Y+7);
-            line(tr(state.dismantle ? "fluidCaution" : "swapHint"), PADDING, SHELL_Y+7);
+            line(tr(state.dismantle ? "keepController" : hasTiers ? "tierSwapTarget" : "swapTarget"), PADDING, MODE_Y+7);
+            line(tr(state.dismantle ? "fluidCaution" : hasTiers && Settings.channel(held(), ControllerProfile.TIER) > 0
+                ? "tierSwapHint" : "swapHint"), PADDING, SHELL_Y+7);
         }
         line(tr(state.dismantle ? "recoverTo" : "supply"),PADDING,AE_Y+7);
         drawRect(PADDING,217,WIDTH-PADDING,218,theme.divider);
@@ -611,8 +618,12 @@ public final class TerminalScreen extends TerminalPanelScreen {
             } else switch (button.id) {
                 case TIER:
                     button.visible = hasTiers;
-                    if (hasTiers) button.displayString = trim(tr("structureTier")+" "+
-                        tierLabel(controller, Math.max(1, Settings.channel(held(),ControllerProfile.TIER))), button.labelWidth()-2);
+                    if (hasTiers) {
+                        int tier = Settings.channel(held(), ControllerProfile.TIER);
+                        String label = state.replaceBlocks && tier == 0 ? tr("keepTier")
+                            : tr("structureTier") + " " + tierLabel(controller, Math.max(1, tier));
+                        button.displayString = trim(label, button.labelWidth()-2);
+                    }
                     break;
                 case DIMENSIONS:
                     button.visible = hasDimensions;

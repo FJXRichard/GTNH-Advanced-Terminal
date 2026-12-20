@@ -1,9 +1,15 @@
 package local.gtnh.terminal;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.WeakHashMap;
 
+import com.gtnewhorizon.structurelib.alignment.IAlignment;
 import com.gtnewhorizon.structurelib.alignment.constructable.ChannelDataAccessor;
 import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
 import com.gtnewhorizon.structurelib.structure.AutoPlaceEnvironment;
@@ -15,6 +21,7 @@ import com.gtnewhorizon.structurelib.util.ItemStackPredicate.NBTMode;
 import gregtech.api.metatileentity.implementations.MTEEnhancedMultiBlockBase;
 import net.minecraft.block.Block;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.init.Blocks;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
@@ -29,14 +36,22 @@ import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.event.ForgeEventFactory;
 
 public final class StructureReplacement {
+    // A large downgrade can fill several backpacks. Resume only the exact unrecovered cells
+    // on this live controller, after checking the completed target again. Never scan a box.
+    private static final Map<TileEntity, Remainder> LEFTOVERS = new WeakHashMap<>();
     private final IConstructable target;
     private final World world;
+    private final TileEntity controller;
+    private final Map<ChunkCoordinates, TierLayout.Part> retire = new LinkedHashMap<>();
+    private Change layoutChange;
+    private int obstructed;
     private final AutoPlaceEnvironment environment;
     private final Map<String, Map<Item, Map<Integer, Integer>>> variants = new LinkedHashMap<>();
     private final Map<ChunkCoordinates, Swap> swaps = new LinkedHashMap<>();
 
     private StructureReplacement(IConstructable target, TileEntity controller, EntityPlayerMP actor, MeMaterials me) {
         this.target = target;
+        this.controller = controller;
         world = controller.getWorldObj();
         IItemSource source = TerminalItem.materials(actor, me);
         environment = AutoPlaceEnvironment.fromLegacy(
@@ -54,6 +69,9 @@ public final class StructureReplacement {
                 && !Settings.LENGTH.equals(key) && !Settings.HATCH.equals(key)) plan.loadVariants(key);
         });
         StructureTraversal.Result result = StructureTraversal.scan(target, plan.world, trigger, plan::planSwap);
+        if (result == StructureTraversal.Result.COMPLETE && Settings.channel(held, ControllerProfile.TIER) > 0) {
+            result = plan.planTier(actor, held, trigger);
+        }
         if (result == StructureTraversal.Result.UNLOADED) {
             TerminalItem.say(actor, "structureUnloaded");
             return true;
@@ -61,6 +79,92 @@ public final class StructureReplacement {
         if (result != StructureTraversal.Result.COMPLETE) return false;
         plan.execute(actor, me);
         return true;
+    }
+
+    private StructureTraversal.Result planTier(EntityPlayerMP actor, ItemStack held, ItemStack trigger) {
+        ItemStack model = ControllerProfile.selected(held);
+        if (model == null || !(target instanceof MTEEnhancedMultiBlockBase)
+            || ((MTEEnhancedMultiBlockBase<?>)target).getBaseMetaTileEntity() != controller
+            || ((MTEEnhancedMultiBlockBase<?>)target).getBaseMetaTileEntity().getMetaTileID() != model.getItemDamage()
+            || Settings.channel(held, ControllerProfile.TIER) != trigger.stackSize) return StructureTraversal.Result.COMPLETE;
+        List<Integer> levels = StructureTiers.choices(model);
+        if (!levels.contains(trigger.stackSize)) return StructureTraversal.Result.COMPLETE;
+
+        TierLayout desired = new TierLayout(trigger.stackSize);
+        StructureTraversal.Result result = desired.read(target, controller, trigger, actor);
+        if (result != StructureTraversal.Result.COMPLETE) return result;
+        List<TierLayout> alternatives = new ArrayList<>();
+        TierLayout source = null;
+        int best = 0;
+        for (int level : levels) {
+            if (level == desired.tier) continue;
+            TierLayout other = new TierLayout(level);
+            result = other.read(target, controller, trigger, actor);
+            if (result != StructureTraversal.Result.COMPLETE) return result;
+            alternatives.add(other);
+            int score = other.match(world, desired, swaps.keySet());
+            if (score > best) {
+                source = other;
+                best = score;
+            }
+        }
+        Remainder previousRun = LEFTOVERS.get(controller);
+        if (previousRun != null && previousRun.change.to != desired.tier) LEFTOVERS.remove(controller);
+        if (previousRun != null && previousRun.matches(actor,target,desired.tier)
+            && desired.match(world,desired,Collections.emptySet()) > 0) {
+            layoutChange = previousRun.change;
+            previousRun.parts.forEach((p,part) -> {
+                if (!desired.cells.containsKey(p) && part.installed(world,p)) retire.put(p,part);
+            });
+            if (retire.isEmpty()) LEFTOVERS.remove(controller);
+            return StructureTraversal.Result.COMPLETE;
+        }
+        // Some machines change materials in place, others add entire pieces or move the main piece.
+        // For the latter, never infer ownership from the union of all possible footprints.
+        boolean reshape = source != null && !source.cells.keySet().equals(desired.cells.keySet());
+        if (reshape) {
+            layoutChange = new Change(ControllerProfile.TIER, source.tier, desired.tier);
+            for (Map.Entry<ChunkCoordinates,TierLayout.Part> entry : source.cells.entrySet()) {
+                ChunkCoordinates pos = entry.getKey();
+                if (!desired.cells.containsKey(pos) && entry.getValue().installed(world, pos))
+                    retire.put(pos,entry.getValue());
+            }
+            for (ChunkCoordinates pos : desired.occupiedAir) {
+                if (!desired.cells.containsKey(pos) && !retire.containsKey(pos)) obstructed++;
+            }
+        }
+        List<TierLayout> candidates = new ArrayList<>();
+        for (TierLayout other : alternatives) {
+            if (other.cells.keySet().equals(desired.cells.keySet())) candidates.add(other);
+        }
+        if (source == null && candidates.size() < alternatives.size()
+            && desired.match(world,desired,swaps.keySet()) == 0) TerminalItem.say(actor,"tierUnknown");
+        if (source != null) {
+            candidates.remove(source);
+            candidates.add(0,source);
+        }
+        for (Map.Entry<ChunkCoordinates,TierLayout.Part> entry : desired.cells.entrySet()) {
+            ChunkCoordinates pos = entry.getKey();
+            TierLayout.Part next = entry.getValue();
+            if (next == TierLayout.Part.OPAQUE || next.installed(world,pos) || swaps.containsKey(pos)) continue;
+            int x=pos.posX, y=pos.posY, z=pos.posZ;
+            if (TerminalItem.isHatchAt(world.getTileEntity(x,y,z))) continue;
+            if (world.getBlock(x,y,z) == Blocks.air) {
+                if (reshape && !source.cells.containsKey(pos)) {
+                    swaps.put(pos,new Swap(Blocks.air,0,null,next.block,next.meta,next.item,layoutChange));
+                }
+                continue;
+            }
+            for (TierLayout previous : candidates) {
+                TierLayout.Part old = previous.cells.get(pos);
+                if (old == null || !old.installed(world,pos)) continue;
+                swaps.put(pos,new Swap(old.block,old.meta,old.item,next.block,next.meta,next.item,
+                    new Change(ControllerProfile.TIER,previous.tier,desired.tier)));
+                break;
+            }
+            if (reshape && !swaps.containsKey(pos)) obstructed++;
+        }
+        return StructureTraversal.Result.COMPLETE;
     }
 
     private void loadVariants(String channel) {
@@ -127,7 +231,7 @@ public final class StructureReplacement {
         return false;
     }
 
-    private static int placementMeta(Block block, ItemStack stack) {
+    static int placementMeta(Block block, ItemStack stack) {
         ItemBlock item = (ItemBlock) stack.getItem();
         if (!(item instanceof ISpecialItemBlock)) return item.getMetadata(stack.getItemDamage());
         for (int meta = 0; meta < 16; meta++) {
@@ -137,26 +241,92 @@ public final class StructureReplacement {
     }
 
     private void execute(EntityPlayerMP actor, MeMaterials me) {
+        if (obstructed > 0) {
+            TerminalItem.say(actor, "tierObstructed", obstructed);
+            return;
+        }
+        List<ItemStack> absent = new ArrayList<>();
         Map<Change, Integer> changed = new LinkedHashMap<>();
         Map<Failure, Integer> failures = new LinkedHashMap<>();
         for (Map.Entry<ChunkCoordinates, Swap> entry : swaps.entrySet()) {
             Swap swap = entry.getValue();
             ChunkCoordinates pos = entry.getKey();
+            // A missing glass type should not trigger thousands of full ME inventory scans.
+            if (absent.stream().anyMatch(swap.replacement::isItemEqual)) {
+                failures.merge(Failure.MATERIALS, 1, Integer::sum);
+                continue;
+            }
             Failure failure = replace(world, pos.posX, pos.posY, pos.posZ, swap, actor, me);
-            if (failure == null) changed.merge(swap.change, 1, Integer::sum);
-            else failures.merge(failure, 1, Integer::sum);
+            if (failure == null) {
+                changed.merge(swap.change, 1, Integer::sum);
+                if (swap.refund != null) absent.removeIf(swap.refund::isItemEqual);
+            } else {
+                if (failure == Failure.MATERIALS) absent.add(swap.replacement);
+                failures.merge(failure, 1, Integer::sum);
+            }
         }
-        if (!changed.isEmpty()) {
-            actor.inventory.markDirty();
-            actor.inventoryContainer.detectAndSendChanges();
+        int removed = 0;
+        // Keep the old footprint intact on a shortage. A later click can still identify the source.
+        if (failures.isEmpty() && !retire.isEmpty()) {
+            Map<ChunkCoordinates,TierLayout.Part> remaining = new LinkedHashMap<>();
+            for (Map.Entry<ChunkCoordinates,TierLayout.Part> entry : retire.entrySet()) {
+                Failure failure = recover(entry.getKey(),entry.getValue(),actor,me);
+                if (failure == null) removed++;
+                else {
+                    remaining.put(entry.getKey(),entry.getValue());
+                    failures.merge(failure,1,Integer::sum);
+                }
+            }
+            if (remaining.isEmpty()) LEFTOVERS.remove(controller);
+            else LEFTOVERS.put(controller,new Remainder(actor,target,layoutChange,remaining));
+        }
+        if (!changed.isEmpty() || removed > 0) {
+            TerminalItem.syncConstructionInventory(actor);
             if (target instanceof MTEEnhancedMultiBlockBase) {
                 MTEEnhancedMultiBlockBase<?> machine = (MTEEnhancedMultiBlockBase<?>) target;
                 machine.checkStructure(true, machine.getBaseMetaTileEntity());
             }
         }
-        changed.forEach((change, count) -> TerminalItem.say(actor, "structureReplaced", count,
-            componentName(change.channel), change.from, change.to));
+        if (layoutChange != null && (removed > 0 || changed.containsKey(layoutChange))) {
+            TerminalItem.say(actor, "tierChanged", layoutChange.from, layoutChange.to,
+                changed.getOrDefault(layoutChange,0), removed);
+            changed.remove(layoutChange);
+        }
+        changed.forEach((change, count) -> {
+            if (ControllerProfile.TIER.equals(change.channel))
+                TerminalItem.say(actor, "tierReplaced", change.from, change.to, count);
+            else TerminalItem.say(actor, "structureReplaced", count, componentName(change.channel), change.from, change.to);
+        });
         failures.forEach((failure, count) -> TerminalItem.say(actor, failure.message, count));
+    }
+
+    private Failure recover(ChunkCoordinates pos, TierLayout.Part old, EntityPlayerMP actor, MeMaterials me) {
+        int x=pos.posX, y=pos.posY, z=pos.posZ;
+        if (me == null && actor.inventory.getFirstEmptyStack() < 0) {
+            boolean room = false;
+            for (ItemStack stack : actor.inventory.mainInventory) {
+                if (matches(stack, old.item) && stack.stackSize < stack.getMaxStackSize()
+                    && stack.stackSize < actor.inventory.getInventoryStackLimit()) {
+                    room = true;
+                    break;
+                }
+            }
+            if (!room) return Failure.SPACE;
+        }
+        if (!world.blockExists(x,y,z) || !old.installed(world,pos) || !world.canMineBlock(actor,x,y,z)
+            || !actor.canPlayerEdit(x,y,z,1,actor.getHeldItem()) || old.block.getBlockHardness(world,x,y,z) < 0
+            || ForgeHooks.onBlockBreakEvent(world,actor.theItemInWorldManager.getGameType(),actor,x,y,z).isCanceled()
+            || !old.installed(world,pos)) return Failure.WORLD;
+        BlockSnapshot snapshot = BlockSnapshot.getBlockSnapshot(world,x,y,z);
+        if (!world.setBlock(x,y,z,Blocks.air,0,0)) return Failure.WORLD;
+        if (!DismantleRecovery.recover(actor,me,Collections.singletonList(old.item))) {
+            snapshot.restore(true,false);
+            world.markBlockForUpdate(x,y,z);
+            return Failure.SPACE;
+        }
+        world.markBlockForUpdate(x,y,z);
+        world.notifyBlockChange(x,y,z,old.block);
+        return null;
     }
 
     private static Object componentName(String channel) {
@@ -195,16 +365,17 @@ public final class StructureReplacement {
                 ItemStack stack = inventory[slot];
                 if (supplies(stack, replacement) && (source < 0 || stack.stackSize == 1)) source = slot;
                 if (stack == null && destination < 0) destination = slot;
-                if (matches(stack, refund) && stack.stackSize < stack.getMaxStackSize()
+                if (refund != null && matches(stack, refund) && stack.stackSize < stack.getMaxStackSize()
                     && stack.stackSize < actor.inventory.getInventoryStackLimit()) destination = slot;
             }
             if (source < 0) return Failure.MATERIALS;
             if (destination < 0 && inventory[source].stackSize == 1) destination = source;
-            if (destination < 0) return Failure.SPACE;
+            if (refund != null && destination < 0) return Failure.SPACE;
         }
-        if (ForgeHooks.onBlockBreakEvent(world, actor.theItemInWorldManager.getGameType(), actor, x, y, z).isCanceled()
-            || world.getBlock(x, y, z) != swap.oldBlock || world.getBlockMetadata(x, y, z) != swap.oldMeta
-            || world.getTileEntity(x, y, z) != null) return Failure.WORLD;
+        if (!swap.unchanged(world,x,y,z)) return Failure.WORLD;
+        if (refund != null && (swap.oldBlock.getBlockHardness(world,x,y,z) < 0
+            || ForgeHooks.onBlockBreakEvent(world, actor.theItemInWorldManager.getGameType(), actor, x, y, z).isCanceled()
+            || !swap.unchanged(world,x,y,z))) return Failure.WORLD;
         BlockSnapshot snapshot = BlockSnapshot.getBlockSnapshot(world, x, y, z);
         boolean placed = swap.oldBlock == swap.newBlock
             ? world.setBlockMetadataWithNotify(x, y, z, swap.newMeta, 0)
@@ -214,15 +385,17 @@ public final class StructureReplacement {
             && world.getBlock(x, y, z) == swap.newBlock && world.getBlockMetadata(x, y, z) == swap.newMeta;
         Failure failure = allowed ? null : Failure.WORLD;
         if (allowed && meSupply != null) {
-            if (!me.exchange(meSupply, refund)) failure = Failure.NETWORK;
+            if (!(refund == null ? me.takeOne(meSupply,false) : me.exchange(meSupply, refund))) failure = Failure.NETWORK;
         }
         else if (allowed) {
             if (!supplies(inventory[source], replacement)) failure = Failure.MATERIALS;
-            else if (!canRefund(inventory, source, destination, refund, actor)) failure = Failure.SPACE;
+            else if (refund != null && !canRefund(inventory, source, destination, refund, actor)) failure = Failure.SPACE;
             else {
                 if (--inventory[source].stackSize == 0) inventory[source] = null;
-                if (inventory[destination] == null) inventory[destination] = refund;
-                else inventory[destination].stackSize++;
+                if (refund != null) {
+                    if (inventory[destination] == null) inventory[destination] = refund;
+                    else inventory[destination].stackSize++;
+                }
             }
         }
         if (failure != null) {
@@ -248,11 +421,35 @@ public final class StructureReplacement {
             && ItemStack.areItemStackTagsEqual(stack, template);
     }
 
+    private static final class Remainder {
+        final UUID player;
+        final Object facing;
+        final Change change;
+        final Map<ChunkCoordinates,TierLayout.Part> parts;
+
+        Remainder(EntityPlayerMP actor, IConstructable target, Change change, Map<ChunkCoordinates,TierLayout.Part> parts) {
+            this.player = actor.getUniqueID();
+            this.facing = ((IAlignment)target).getExtendedFacing();
+            this.change = change;
+            this.parts = parts;
+        }
+
+        boolean matches(EntityPlayerMP actor, IConstructable target, int tier) {
+            return player.equals(actor.getUniqueID()) && change.to == tier
+                && facing == ((IAlignment)target).getExtendedFacing();
+        }
+    }
+
     private static final class Swap {
         final Block oldBlock, newBlock;
         final int oldMeta, newMeta;
         final ItemStack refund, replacement;
         final Change change;
+
+        boolean unchanged(World world, int x, int y, int z) {
+            return world.getBlock(x,y,z) == oldBlock && world.getBlockMetadata(x,y,z) == oldMeta
+                && world.getTileEntity(x,y,z) == null;
+        }
 
         Swap(Block oldBlock, int oldMeta, ItemStack refund, Block newBlock, int newMeta,
             ItemStack replacement, Change change) {

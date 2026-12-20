@@ -15,7 +15,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "GTNH Advanced Terminal", version = "2.0.0",
+@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.1.0",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {
@@ -57,6 +57,7 @@ public class AdvancedTerminal {
 
     public static class Gui implements IGuiHandler {
         public void init() {}
+        public void referenceResult(ReferenceQuery.Answer result) {}
         public void placementResult(int request, boolean placed) {}
         @Override
         public Object getServerGuiElement(int id, EntityPlayer player, World world, int x, int y, int z) {
