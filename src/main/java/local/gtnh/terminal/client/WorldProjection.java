@@ -12,6 +12,10 @@ import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import local.gtnh.terminal.ControllerProfile;
+import local.gtnh.terminal.AdvancedTerminal;
+import com.gtnewhorizon.structurelib.StructureLib;
+import gregtech.api.GregTechAPI;
+import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
 import local.gtnh.terminal.ProjectionPlacement;
 import local.gtnh.terminal.ProjectionShape;
 import local.gtnh.terminal.ReferenceQuery;
@@ -353,9 +357,31 @@ public final class WorldProjection {
             support.focus, mirror, waiting,x,y,z);
     }
 
+    private boolean pickController() {
+        if (mc.thePlayer == null || mc.theWorld == null || !mc.thePlayer.isEntityAlive()) return false;
+        ItemStack terminal = mc.thePlayer.getHeldItem();
+        if (terminal == null || terminal.getItem() != AdvancedTerminal.ITEM) return false;
+        MovingObjectPosition hit = mc.objectMouseOver;
+        if (hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK
+            || !mc.theWorld.blockExists(hit.blockX,hit.blockY,hit.blockZ)) return false;
+        net.minecraft.tileentity.TileEntity tile = mc.theWorld.getTileEntity(hit.blockX,hit.blockY,hit.blockZ);
+        if (!(tile instanceof IGregTechTileEntity) || tile.isInvalid()) return false;
+        int id = ((IGregTechTileEntity)tile).getMetaTileID();
+        ItemStack model = new ItemStack(GregTechAPI.sBlockMachines,1,id);
+        if (!ControllerProfile.select(terminal,model)) return false;
+        StructureLib.instance().proxy().uploadChannels(terminal);
+        mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.controllerPicked",model.getDisplayName()));
+        return true;
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void mouse(MouseEvent event) {
-        if (mc.currentScreen != null || !active()) return;
+        if (mc.currentScreen != null) return;
+        if (shape == null) {
+            if (event.button == 2 && event.buttonstate && pickController()) event.setCanceled(true);
+            return;
+        }
+        if (!active()) return;
         if (alignment.picking()) {
             if (event.dwheel != 0 || event.button >= 0 && event.button <= 2) {
                 event.setCanceled(true);

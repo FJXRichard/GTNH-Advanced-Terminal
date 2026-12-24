@@ -146,10 +146,14 @@ public class TerminalValidation {
     public void client(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
-        if (stage >= 41 && stage <= 46) {
+        if (stage >= 41 && stage <= 48) {
             try {
                 if (++projectionTicks > 1100) throw new AssertionError("projection timeout at " + stage);
                 if (stage == 41 && projectionTicks > 12 && mc.thePlayer.getHeldItem() != null) {
+                    if (!alignment.pickController()) return;
+                    stage = 47;
+                } else if (stage == 48) {
+                    log("PASS world middle pick selected the built EBF and synchronized with server");
                     mc.playerController.sendUseItem(mc.thePlayer,mc.theWorld,mc.thePlayer.getHeldItem());
                     stage = 42;
                 } else if (stage == 42 && mc.currentScreen instanceof local.gtnh.terminal.client.TerminalScreen) {
@@ -445,6 +449,13 @@ public class TerminalValidation {
                 clientTicks = 0;
             }
         } else if (stage == 34 && tierSynced) {
+            log("PASS selected tier synchronized to server");
+            ControllerCases.pickFromNei(mc,ItemList.Distillation_Tower.get(1));
+            clickButton(mc,12);
+            require(optionCount(mc.currentScreen)==0 && isSelected(button(mc.currentScreen,10)),
+                "no adjustable parts must stay empty after switching controller");
+            nextCapture(57);
+        } else if (stage == 57 && captured) {
             finishControllerSlot(mc);
             clientTicks = 0;
             stage = 30;
@@ -452,7 +463,7 @@ public class TerminalValidation {
             clickButton(mc,12);
             clickButton(mc,41);
             nextCapture(13);
-        } else if ((stage == 24 || stage == 30 || stage == 34) && ++clientTicks > 240) {
+        } else if ((stage == 24 || stage == 30 || stage == 34 || stage == 57) && ++clientTicks > 240) {
             write("FAIL controller slot change did not synchronize to server");
             stage = -1;
         } else if (stage == 13 && captured) {
@@ -724,6 +735,7 @@ public class TerminalValidation {
     }
 
     private void checkControllerSlot(Minecraft mc) {
+        ControllerCases.missingDefinition();
         GuiButton other = button(mc.currentScreen, 12);
         int x = slotX(other), y = slotY(other);
         ItemStack held = mc.thePlayer.getHeldItem();
@@ -738,6 +750,15 @@ public class TerminalValidation {
             && button(mc.currentScreen,18) != null, "furnace stays on home screen");
         require(mc.thePlayer.inventory.getItemStack() == null
             && Settings.channel(held, Settings.GLASS) == originalGlass, "virtual drag preserves cursor and channel settings");
+        try {
+            click(mc,x,y,2);
+            require(ItemPanels.itemPanel.draggedStack != null && ItemPanels.itemPanel.draggedStack.isItemEqual(furnace)
+                && mc.thePlayer.inventory.getItemStack() == null && ControllerProfile.selected(held).isItemEqual(furnace),
+                "middle pick on selected icon only creates an NEI preview");
+            log("PASS middle click on controller slot preserves selection and inventory");
+        } finally {
+            ItemPanels.itemPanel.draggedStack = null;
+        }
     }
 
     private void openReplacementTier(Minecraft mc) {
@@ -796,9 +817,17 @@ public class TerminalValidation {
     }
 
     private void finishControllerSlot(Minecraft mc) {
+        clickButton(mc,11);
+        require(optionCount(mc.currentScreen)>9,"all materials only on request");
+        clickButton(mc,10);
+        require(optionCount(mc.currentScreen)==0,"switch back to no adjustable parts");
+        clickButton(mc,13);
         GuiButton other = button(mc.currentScreen, 12);
         int x = slotX(other), y = slotY(other);
-        log("PASS selected tier synchronized to server");
+        click(mc,x,y);
+        require(optionCount(mc.currentScreen)==0,"controller icon also opens filtered materials");
+        clickButton(mc,13);
+        log("PASS tower has no adjustable parts, All is opt-in for selected machines");
         ItemStack tower = ItemList.MegaDistillationTower.get(1);
         ItemStack held = mc.thePlayer.getHeldItem();
         require(dragToSlot(tower.copy(), x, y) == null
@@ -968,6 +997,11 @@ public class TerminalValidation {
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
         if (stage == 46 && event.phase == TickEvent.Phase.END) alignment.capture();
+        if (stage == 57 && !captured && event.phase == TickEvent.Phase.END) {
+            ScreenShotHelper.saveScreenshot(directory, "terminal-2.1-empty-materials.png",
+                mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+            captured = true;
+        }
         if (stage == 44 && !layerCaptured && event.phase == TickEvent.Phase.END) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-2.1-layers.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
@@ -1054,6 +1088,11 @@ public class TerminalValidation {
             ItemStack controller = ControllerProfile.selected(e.player.getHeldItem());
             if (stage == 24) controllerSynced = controller != null && controller.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1));
             else if (controller == null) controllerCleared = true;
+            return;
+        }
+        if (stage == 47) {
+            ItemStack picked = ControllerProfile.selected(e.player.getHeldItem());
+            if (picked != null && picked.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1))) stage = 48;
             return;
         }
         if (stage == 46) { alignment.server(e.player.worldObj); return; }

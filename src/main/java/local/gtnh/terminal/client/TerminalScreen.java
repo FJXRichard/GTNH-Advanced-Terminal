@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -46,7 +47,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private static final int FIRST_RESULT = 40;
     private static final int OTHER = 12, BACK = 13, UP = 14, DOWN = 15, APPLY = 16;
     private static final int MACHINE = 10, ALL = 11, TIER = 25, DIMENSIONS = 26, PROJECT = 18;
-    private boolean hasMaterials, hasTiers, hasDimensions, projectable, validNumber = true;
+    private boolean hasController, hasTiers, hasDimensions, projectable, validNumber = true;
+    private Set<String> machineKeys = java.util.Collections.emptySet();
     private String geometry = "";
     private ItemStack lastProfile;
     private Map<String, Integer> profileChannels;
@@ -110,7 +112,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
         if (menu == Menu.MACHINE || menu == Menu.OTHER) {
             TerminalButton machine = button(MACHINE, 156, 5, 66, 18, tr("thisMachine"));
             machine.selected = menu == Menu.MACHINE;
-            machine.enabled = hasMaterials;
+            machine.enabled = hasController;
             button(ALL, 226, 5, 66, 18, tr("allMaterials")).selected = menu == Menu.OTHER;
         }
 
@@ -156,26 +158,36 @@ public final class TerminalScreen extends TerminalPanelScreen {
         profileChannels = channels;
         profileRepeat = repeat;
         ItemStack controller = ControllerProfile.selected(stack);
-        hasMaterials = controller != null && !ChannelCatalog.materials(stack,true).isEmpty();
+        hasController = controller != null;
+        machineKeys = ControllerProfile.channels(controller);
         hasTiers = controller != null && !StructureTiers.choices(controller).isEmpty();
-        hasDimensions = !dimensions().isEmpty();
         geometry = "";
         projectable = false;
         if (controller != null) {
-            ProjectionShape shape = ProjectionShape.read(stack);
+            ProjectionShape shape = ProjectionShape.read(stack,machineKeys);
             projectable = shape != null;
             geometry = shape == null ? tr("nativeOnly") : StatCollector.translateToLocalFormatted(
                 "terminal.geometry",shape.width(),shape.height(),shape.depth());
         }
+        hasDimensions = !dimensions().isEmpty();
     }
 
     private List<String> dimensions() {
         List<String> result = new ArrayList<>();
-        java.util.Set<String> keys = ControllerProfile.channels(ControllerProfile.selected(held()));
         for (String key : new String[] {Settings.HEIGHT, Settings.LENGTH}) {
-            if (keys.contains(key) || Settings.channel(held(),key) > 0) result.add(key);
+            if (machineKeys.contains(key) || copiedDimension(key) > 0) result.add(key);
         }
         return result;
+    }
+
+    private int copiedDimension(String key) {
+        return hasController && !machineKeys.contains(key) ? 0 : Settings.channel(held(),key);
+    }
+
+    private void openMaterials() {
+        profile();
+        // A selected controller with zero adjustable parts is still a selected controller.
+        open(hasController ? Menu.MACHINE : Menu.OTHER);
     }
 
     private void open(Menu view) {
@@ -184,7 +196,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
         options.clear();
         if (isChannelList(view)) {
             Iterable<String> keys = view == Menu.DIMENSIONS ? dimensions()
-                : ChannelCatalog.materials(held(), view == Menu.MACHINE);
+                : ChannelCatalog.materials(held(),machineKeys,view == Menu.MACHINE);
             for (String key : keys) {
                 int selected = Settings.channel(held(), ChannelCatalog.nativeChannel(key));
                 String label = labelFor(key);
@@ -295,14 +307,19 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     boolean dropController(ItemStack item, int mouseX, int mouseY) {
-        ItemStack terminal = held();
-        if (menu != Menu.MAIN || terminal == null || !overHeader(mouseX, mouseY)) return false;
-        if (!ControllerProfile.select(terminal, item)) {
+        if (menu != Menu.MAIN || held() == null || !overHeader(mouseX, mouseY)) return false;
+        if (!chooseController(item)) {
             mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.controllerUnsupported"));
             return true;
         }
-        StructureLib.instance().proxy().uploadChannels(terminal);
         item.stackSize = 0; // NEI passes a drag preview (or a copy of the cursor stack).
+        return true;
+    }
+
+    boolean chooseController(ItemStack item) {
+        ItemStack terminal = held();
+        if (menu != Menu.MAIN || !ControllerProfile.select(terminal,item)) return false;
+        StructureLib.instance().proxy().uploadChannels(terminal);
         open(Menu.MAIN);
         return true;
     }
@@ -326,7 +343,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     private void activate(GuiButton button) {
         switch (button.id) {
-            case OTHER: open(hasMaterials ? Menu.MACHINE : Menu.OTHER); break;
+            case OTHER: openMaterials(); break;
             case MACHINE: if (menu != Menu.MACHINE) open(Menu.MACHINE); break;
             case ALL: if (menu != Menu.OTHER) open(Menu.OTHER); break;
             case TIER: open(Menu.TIERS); break;
@@ -395,6 +412,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     @Override
     protected void mouseClicked(int x, int y, int button) {
+        if (button == 2 && menu == Menu.MAIN && mc.thePlayer.inventory.getItemStack() == null
+            && Loader.isModLoaded("NotEnoughItems")
+            && TerminalNei.middleClick(this,x,y,overController(x,y),ControllerProfile.selected(held()))) return;
         if (menu == Menu.MAIN && button == 1 && overController(x, y)) {
             ItemStack terminal = held();
             if (ControllerProfile.selected(terminal) != null) {
@@ -409,7 +429,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
         super.mouseClicked(x, y, button);
         if (clicked != null) activate(clicked);
         else if (menu == Menu.MAIN && button == 0 && overController(x, y)
-            && ControllerProfile.selected(held()) != null) open(hasMaterials ? Menu.MACHINE : Menu.OTHER);
+            && ControllerProfile.selected(held()) != null) openMaterials();
     }
 
     private int panelCoordinate(int screenPosition, int origin) {
@@ -461,8 +481,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
             int y = panelCoordinate(my, guiTop);
             if (menu == Menu.MAIN && overController(mx, my)) {
                 ItemStack controller = ControllerProfile.selected(held());
-                if (controller == null) hint(mx, my, tr("controllerDrop"));
-                else hint(mx, my, controller.getDisplayName(), tr("controllerOpen"), tr("controllerClear"));
+                if (controller == null) hint(mx, my, tr("controllerDrop"), tr("controllerPick"));
+                else hint(mx, my, controller.getDisplayName(), tr("controllerOpen"), tr("controllerTake"),
+                    tr("controllerClear"), tr("controllerPick"));
             }
             if (menu == Menu.MAIN && x >= PADDING && x < WIDTH - PADDING) {
                 Settings state = new Settings(held());
@@ -565,6 +586,11 @@ public final class TerminalScreen extends TerminalPanelScreen {
                 theme.field.drawFramed(mc, 14, 61, WIDTH - 28, 20);
                 number.setTextColor(theme.field.text);
                 number.drawTextBox();
+            } else if (menu == Menu.MACHINE && options.isEmpty()) {
+                ItemStack model = ControllerProfile.selected(held());
+                if (model != null) centered(trim(model.getDisplayName(),WIDTH-30),WIDTH/2,97);
+                centered(tr("noMachineParts"),WIDTH/2,120);
+                centered(tr("manualMaterials"),WIDTH/2,137);
             } else if (!options.isEmpty()) {
                 centered((offset + 1) + "–" + Math.min(offset + RESULT_ROWS, options.size()) + " / " + options.size(),
                     WIDTH / 2, FOOTER_Y + (FOOTER_HEIGHT - 8) / 2);
@@ -586,8 +612,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
         drawRect(PADDING,36,WIDTH-PADDING,37,theme.divider);
         line(tr("operation"),PADDING,OP_Y+7);
         line(tr("repeat"),PADDING,REPEAT_Y+7);
-        int height = Settings.channel(held(), Settings.HEIGHT);
-        int length = Settings.channel(held(), Settings.LENGTH);
+        int height = copiedDimension(Settings.HEIGHT);
+        int length = copiedDimension(Settings.LENGTH);
         boolean copied = height > 0 || length > 0;
         String count = copied ? StatCollector.translateToLocalFormatted("terminal.copied",height>0 ? height : length)
             : Integer.toString(state.repeat);

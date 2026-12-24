@@ -2,6 +2,7 @@ package local.gtnh.terminal;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -19,6 +20,8 @@ public final class ProjectionShape {
     private static final ThreadLocal<ProjectionShape> ACTIVE = new ThreadLocal<>();
     private final MTEEnhancedMultiBlockBase<?> probe;
     private final Set<ChunkCoordinates> cells = new LinkedHashSet<>();
+    private Set<String> channels;
+    private IdentityHashMap<IStructureElement<?>,Boolean> inspected;
     private int budget = 500000;
     private int left, right, top, bottom, front, back;
 
@@ -28,10 +31,19 @@ public final class ProjectionShape {
     }
 
     public static ProjectionShape read(ItemStack terminal) {
+        return read(terminal,null);
+    }
+
+    /** The settings screen can also learn channels from the actual pieces of this model. */
+    public static ProjectionShape read(ItemStack terminal, Set<String> channels) {
         ItemStack controller = ControllerProfile.selected(terminal);
         if (controller == null || ACTIVE.get() != null) return null;
         try {
             ProjectionShape shape = new ProjectionShape(ControllerProfile.machine(controller));
+            if (channels != null && Settings.HAS_MACHINE_CHANNELS) {
+                shape.channels = channels;
+                shape.inspected = new IdentityHashMap<>();
+            }
             ACTIVE.set(shape);
             ItemStack trigger = new Settings(terminal).trigger(terminal, shape.probe, controller.getItemDamage());
             shape.probe.construct(trigger, true);
@@ -49,13 +61,17 @@ public final class ProjectionShape {
         if (shape == null || machine != shape.probe) return false;
         // Mirror StructureLib.iterateV2 navigation, including negative offsets and row resets.
         int i = -a, j = -b, k = -c;
-        for (IStructureElement<?> element : shape.probe.getStructureDefinition().getStructureFor(name)) {
+        com.gtnewhorizon.structurelib.structure.IStructureDefinition<?> definition = shape.probe.getStructureDefinition();
+        if (definition == null) throw new IllegalStateException("No detached structure definition");
+        for (IStructureElement<?> element : definition.getStructureFor(name)) {
             if (--shape.budget < 0) throw new IllegalStateException("Projection too large");
             if (element.isNavigating()) {
                 i = (element.resetA() ? -a : i) + element.getStepA();
                 j = (element.resetB() ? -b : j) + element.getStepB();
                 k = (element.resetC() ? -c : k) + element.getStepC();
             } else {
+                if (shape.inspected != null && shape.inspected.put(element,Boolean.TRUE) == null)
+                    shape.collectChannels(element);
                 if (element != StructureUtility.isAir() && (i != 0 || j != 0 || k != 0)) {
                     shape.cells.add(new ChunkCoordinates(i, j, k));
                     shape.left = Math.min(i, shape.left);
@@ -69,6 +85,17 @@ public final class ProjectionShape {
             }
         }
         return true;
+    }
+
+    private void collectChannels(IStructureElement<?> element) {
+        try {
+            java.util.Collection<String> keys = element.getChannels();
+            if (keys != null) for (String key : keys) {
+                if (key != null && !key.trim().isEmpty() && !ControllerProfile.isReference(key)) channels.add(key);
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            // An optional metadata provider must not make the geometry disappear.
+        }
     }
 
     static ExtendedFacing facing(ForgeDirection direction, boolean mirror) {

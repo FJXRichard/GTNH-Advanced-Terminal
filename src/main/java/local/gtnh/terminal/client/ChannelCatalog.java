@@ -42,9 +42,8 @@ final class ChannelCatalog {
         }
     }
 
-    static List<String> materials(ItemStack held, boolean onlyMachine) {
-        ItemStack controller = ControllerProfile.selected(held);
-        Set<String> channels = new TreeSet<>(machineChannels(controller));
+    static List<String> materials(ItemStack held, Set<String> machineKeys, boolean onlyMachine) {
+        Set<String> channels = visibleChannels(new TreeSet<>(machineKeys));
         if (!onlyMachine) {
             channels.addAll(otherChannels(held));
             channels.add(Settings.COIL);
@@ -70,10 +69,6 @@ final class ChannelCatalog {
         channels.remove(Settings.HEIGHT);
         channels.remove(Settings.LENGTH);
         return visibleChannels(channels);
-    }
-
-    static Set<String> machineChannels(ItemStack controller) {
-        return visibleChannels(ControllerProfile.channels(controller));
     }
 
     private static Set<String> visibleChannels(Set<String> channels) {

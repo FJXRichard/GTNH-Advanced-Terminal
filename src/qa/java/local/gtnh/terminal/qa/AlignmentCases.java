@@ -84,6 +84,27 @@ final class AlignmentCases {
         log("PASS six directions, 30 gaps, off-center controller, odd/even centers and negative coordinates");
     }
 
+    boolean pickController() throws Exception {
+        if (!(mc.theWorld.getTileEntity(x,160,z) instanceof IGregTechTileEntity)) return false;
+        float beforeYaw = mc.thePlayer.rotationYaw, beforePitch = mc.thePlayer.rotationPitch;
+        MovingObjectPosition beforeHit = mc.objectMouseOver;
+        try {
+            aim(x,160,z);
+            mc.objectMouseOver = mc.thePlayer.rayTrace(32,1);
+            net.minecraft.item.ItemStack terminal = mc.thePlayer.getHeldItem();
+            require(local.gtnh.terminal.ControllerProfile.selected(terminal) == null, "blank before middle pick");
+            projectionMouse(2,0);
+            require(local.gtnh.terminal.ControllerProfile.selected(terminal).isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1))
+                && mc.thePlayer.getHeldItem() == terminal && mc.theWorld.getTileEntity(x,160,z) instanceof IGregTechTileEntity,
+                "pick selects the model without removing a controller or switching slots");
+            return true;
+        } finally {
+            mc.thePlayer.rotationYaw = beforeYaw;
+            mc.thePlayer.rotationPitch = beforePitch;
+            mc.objectMouseOver = beforeHit;
+        }
+    }
+
     private void aim(int a, int b, int c) {
         Vec3 eye = mc.thePlayer.getPosition(1);
         double dx=a+.5-eye.xCoord, dy=b+(b==159?.999:.5)-eye.yCoord, dz=c+(b==159?.5:.001)-eye.zCoord;

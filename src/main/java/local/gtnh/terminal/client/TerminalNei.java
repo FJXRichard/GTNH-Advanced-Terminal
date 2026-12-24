@@ -1,5 +1,7 @@
 package local.gtnh.terminal.client;
 
+import codechicken.nei.ItemPanels;
+import codechicken.nei.NEIClientConfig;
 import codechicken.nei.api.IStackStringifyHandler;
 import codechicken.nei.api.API;
 import codechicken.nei.api.INEIGuiAdapter;
@@ -18,10 +20,25 @@ final class TerminalNei implements IStackStringifyHandler {
         API.registerNEIGuiHandler(new INEIGuiAdapter() {
             @Override
             public boolean handleDragNDrop(GuiContainer gui, int mouseX, int mouseY, ItemStack item, int button) {
-                if (button != 0 || !(gui instanceof TerminalScreen)) return false;
+                if ((button != 0 && button != 2) || !(gui instanceof TerminalScreen)) return false;
                 return ((TerminalScreen) gui).dropController(item, mouseX, mouseY);
             }
         });
+    }
+
+    static boolean middleClick(TerminalScreen screen, int x, int y, boolean slot, ItemStack selected) {
+        if (!NEIClientConfig.isEnabled() || NEIClientConfig.isHidden()
+            || ItemPanels.itemPanel.draggedStack != null || ItemPanels.bookmarkPanel.draggedStack != null) return false;
+        if (slot) {
+            if (selected == null) return false;
+            // This is a virtual NEI drag, never a real stack on the player's inventory cursor.
+            ItemPanels.itemPanel.draggedStack = selected.copy();
+            return true;
+        }
+        ItemStack item = ItemPanels.itemPanel.getStackMouseOver(x,y);
+        if (item == null && !NEIClientConfig.isBookmarkPanelHidden())
+            item = ItemPanels.bookmarkPanel.getStackMouseOver(x,y);
+        return item != null && screen.chooseController(item);
     }
 
     static void drawIcon(ItemStack stack, int x, int y) {

@@ -55,8 +55,13 @@ public final class StructureTiers {
     }
 
     static void pinChannels(IStructureDefinition<?> definition, ItemStack trigger) {
-        for (IChannelDefinition option : definition.getChannelDefinitions()) {
+        if (definition == null) return;
+        java.util.Collection<IChannelDefinition> options = definition.getChannelDefinitions();
+        if (options == null) return;
+        for (IChannelDefinition option : options) {
+            if (option == null) continue;
             String key = option.getChannel();
+            if (key == null || key.trim().isEmpty()) continue;
             if (Settings.HATCH.equals(key) || "gt_no_hatch".equals(key) || "if_upgrade".equals(key)
                 || com.gtnewhorizon.structurelib.StructureLibAPI.CHANNEL_SHOW_ERROR.equals(key)) continue;
             if (Settings.channel(trigger, key) == 0) Settings.setChannel(trigger, key, Math.max(1, option.getMinimumValue()));
@@ -66,6 +71,7 @@ public final class StructureTiers {
     }
 
     private List<Integer> analyze() {
+        if (definition == null) return Collections.emptyList();
         ItemStack defaults = new ItemStack(AdvancedTerminal.ITEM);
         pinChannels(definition, defaults);
         Map<List<Object>, Integer> unique = new LinkedHashMap<>();
