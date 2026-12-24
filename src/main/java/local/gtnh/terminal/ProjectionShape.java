@@ -25,6 +25,21 @@ public final class ProjectionShape {
     private int budget = 500000;
     private int left, right, top, bottom, front, back;
 
+    private ProjectionShape(Cleanroom room) {
+        probe = null;
+        room.visit((a,b,c,filter) -> add(a,b,c));
+    }
+
+    private void add(int i,int j,int k) {
+        cells.add(new ChunkCoordinates(i,j,k));
+        left = Math.min(i,left);
+        right = Math.max(i,right);
+        top = Math.min(j,top);
+        bottom = Math.max(j,bottom);
+        front = Math.min(k,front);
+        back = Math.max(k,back);
+    }
+
     private ProjectionShape(MTEEnhancedMultiBlockBase<?> prototype) {
         probe = (MTEEnhancedMultiBlockBase<?>) prototype.newMetaEntity(null);
         if (probe == prototype || probe.getBaseMetaTileEntity() != null) throw new IllegalStateException("Attached probe");
@@ -38,6 +53,7 @@ public final class ProjectionShape {
     public static ProjectionShape read(ItemStack terminal, Set<String> channels) {
         ItemStack controller = ControllerProfile.selected(terminal);
         if (controller == null || ACTIVE.get() != null) return null;
+        if (Cleanroom.matches(controller)) return new ProjectionShape(Cleanroom.read(terminal));
         try {
             ProjectionShape shape = new ProjectionShape(ControllerProfile.machine(controller));
             if (channels != null && Settings.HAS_MACHINE_CHANNELS) {
@@ -73,13 +89,7 @@ public final class ProjectionShape {
                 if (shape.inspected != null && shape.inspected.put(element,Boolean.TRUE) == null)
                     shape.collectChannels(element);
                 if (element != StructureUtility.isAir() && (i != 0 || j != 0 || k != 0)) {
-                    shape.cells.add(new ChunkCoordinates(i, j, k));
-                    shape.left = Math.min(i, shape.left);
-                    shape.right = Math.max(i, shape.right);
-                    shape.top = Math.min(j, shape.top);
-                    shape.bottom = Math.max(j, shape.bottom);
-                    shape.front = Math.min(k, shape.front);
-                    shape.back = Math.max(k, shape.back);
+                    shape.add(i,j,k);
                 }
                 i++;
             }

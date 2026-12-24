@@ -15,7 +15,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.1.1",
+@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.1.2",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {

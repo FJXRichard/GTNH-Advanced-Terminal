@@ -108,6 +108,8 @@ public final class ConstructionJobs {
         }
 
         Object facing() {
+            if (target instanceof gregtech.common.tileentities.machines.multi.MTECleanroom)
+                return ((gregtech.api.interfaces.tileentity.IGregTechTileEntity)tile).getFrontFacing();
             return target instanceof IAlignment ? ((IAlignment) target).getExtendedFacing() : null;
         }
 
@@ -143,11 +145,15 @@ public final class ConstructionJobs {
             try {
                 IItemSource inventory = TerminalItem.materials(actor, me);
                 if (me != null && !precise) me.beginBatch();
-                // These two fixed layouts have fewer than 110 cells, including the tallest tower.
-                if (settings.shellOnly && ShellPlan.supports(target)) {
+                if (ShellPlan.use(target,settings)) {
                     ShellPlan plan = new ShellPlan(actor, tile, settings);
                     plan.scan(target, trigger);
-                    plan.build(inventory, Integer.MAX_VALUE);
+                    int count = plan.build(inventory, fast ? 384 : 128, total, true);
+                    if (count > 0) {
+                        total += count;
+                        if (++rounds == 1) TerminalItem.say(actor,"buildProgress",total);
+                        return true;
+                    }
                     return false;
                 }
                 IItemSource source = settings.shellOnly ? new ShellSource(inventory) : inventory;

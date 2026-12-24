@@ -298,7 +298,12 @@ public final class WorldProjection {
     }
 
     void turn(int step) { rotate(rotation + step); }
-    void flip() { mirror = !mirror; rotate(rotation); }
+    boolean canMirror() { return !local.gtnh.terminal.Cleanroom.matches(ControllerProfile.selected(held)); }
+    void flip() {
+        if (!canMirror()) { notice("mirrorDenied"); return; }
+        mirror = !mirror;
+        rotate(rotation);
+    }
 
     private void changed() {
         obstacle = null;

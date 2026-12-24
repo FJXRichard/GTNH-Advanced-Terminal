@@ -118,6 +118,7 @@ public class TerminalValidation {
     private AlignmentCases alignment;
     private int placedX, placedZ;
     private boolean projectionDone;
+    private CleanroomCases cleanroom;
     private final VetoController projectionVeto = new VetoController();
     private volatile boolean verifiedVeto;
     private boolean sentVeto;
@@ -146,6 +147,11 @@ public class TerminalValidation {
     public void client(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 60) {
+            try { cleanroom.client(mc); }
+            catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+            return;
+        }
         if (stage >= 41 && stage <= 48) {
             try {
                 if (++projectionTicks > 1100) throw new AssertionError("projection timeout at " + stage);
@@ -876,10 +882,10 @@ public class TerminalValidation {
     }
 
     // The 284-pixel materials row scales with the terminal. Target the actual center of the icon.
-    private static int slotX(GuiButton row) { return row.xPosition + Math.round(12f*row.width/284); }
-    private static int slotY(GuiButton row) { return row.yPosition - Math.round(52f*row.width/284); }
+    static int slotX(GuiButton row) { return row.xPosition + Math.round(12f*row.width/284); }
+    static int slotY(GuiButton row) { return row.yPosition - Math.round(52f*row.width/284); }
 
-    private static ItemStack dragToSlot(ItemStack drag, int x, int y) {
+    static ItemStack dragToSlot(ItemStack drag, int x, int y) {
         try {
             Method click = PanelWidget.class.getDeclaredMethod("handleDraggedClick", int.class, int.class, int.class);
             click.setAccessible(true);
@@ -997,6 +1003,7 @@ public class TerminalValidation {
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
         if (stage == 46 && event.phase == TickEvent.Phase.END) alignment.capture();
+        if (stage == 60 && event.phase == TickEvent.Phase.END) cleanroom.capture(mc,directory);
         if (stage == 57 && !captured && event.phase == TickEvent.Phase.END) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-2.1-empty-materials.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
@@ -1090,6 +1097,17 @@ public class TerminalValidation {
             else if (controller == null) controllerCleared = true;
             return;
         }
+        if (stage == 60) {
+            try {
+                if (cleanroom.server((EntityPlayerMP)e.player)) {
+                    if (Boolean.getBoolean("terminal.validation.projectionOnly")) {
+                        write("PASS world projection");
+                        stage = 10;
+                    } else stage = 1;
+                }
+            } catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+            return;
+        }
         if (stage == 47) {
             ItemStack picked = ControllerProfile.selected(e.player.getHeldItem());
             if (picked != null && picked.isItemEqual(ItemList.Machine_Multi_BlastFurnace.get(1))) stage = 48;
@@ -1139,10 +1157,8 @@ public class TerminalValidation {
                 log("PASS single layer visible, full controller + 16 casings + 16 coils built and debited");
                 log("PASS world projection, right-click adjustment, Shift + right-click placement and survival shell");
                 projectionDone = true;
-                if (Boolean.getBoolean("terminal.validation.projectionOnly")) {
-                    write("PASS world projection");
-                    stage = 10;
-                } else stage = 1;
+                cleanroom = new CleanroomCases((EntityPlayerMP)e.player,projectionX,projectionZ);
+                stage = 60;
             } catch (Throwable failure) { stage = -1; failure.printStackTrace(); write("FAIL " + failure); }
             return;
         }

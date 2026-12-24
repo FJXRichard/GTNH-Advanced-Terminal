@@ -75,7 +75,11 @@ public final class TerminalItem extends ItemConstructableTrigger {
         if (world.isRemote) {
             if (!player.isSneaking()) {
                 StructureLibAPI.startHinting(world);
-                try { target.construct(trigger, true); }
+                try {
+                    if (target.getClass() == gregtech.common.tileentities.machines.multi.MTECleanroom.class)
+                        Cleanroom.read(trigger).hints(tile);
+                    else target.construct(trigger, true);
+                }
                 finally { StructureLibAPI.endHinting(world); }
             }
             // Forge sends the normal block-use packet when this hook returns false on the client.
@@ -113,7 +117,7 @@ public final class TerminalItem extends ItemConstructableTrigger {
         boolean creative = actor.capabilities.isCreativeMode;
         int budget = ConfigurationHandler.INSTANCE.getAutoPlaceBudget();
         if (constructing && !creative
-            && (target instanceof ISurvivalConstructable || (settings.shellOnly && ShellPlan.supports(target)))) {
+            && (target instanceof ISurvivalConstructable || ShellPlan.use(target,settings))) {
             long elapsed = System.currentTimeMillis() - ConstructableCooldownAccessor.terminalLastUse(actor);
             int interval = ConfigurationHandler.INSTANCE.getAutoPlaceInterval();
             if (elapsed < interval) {
@@ -122,19 +126,19 @@ public final class TerminalItem extends ItemConstructableTrigger {
                 return true;
             }
             ConstructableCooldownAccessor.terminalRecordUse(actor);
-            if (settings.buildMode != Settings.BuildMode.PRECISE || !settings.shellOnly || !ShellPlan.supports(target)) {
+            if (settings.buildMode != Settings.BuildMode.PRECISE || !ShellPlan.use(target,settings)) {
                 ConstructionJobs.start(actor, stack, target, tile, side, trigger, settings, me, anchor);
                 return true;
             }
         }
-        if (ShellPlan.supports(target) && (!constructing || settings.shellOnly)) {
+        if (ShellPlan.use(target,settings) || (!constructing && ShellPlan.supports(target))) {
             ShellPlan plan = new ShellPlan(actor, tile, settings);
             plan.scan(target, trigger);
             if (!constructing) {
                 plan.report(me);
                 return true;
             }
-            if (settings.shellOnly) {
+            if (ShellPlan.use(target,settings)) {
                 try {
                     plan.build(materials(actor, me), creative ? Integer.MAX_VALUE : budget);
                 } finally {

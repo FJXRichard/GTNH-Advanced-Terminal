@@ -86,6 +86,7 @@ final class ProjectionScreen extends GuiScreen {
         for (TerminalButton b : controls) if (b != null) b.enabled = !view.pending();
         if (page == null) {
             controls[10].selected = view.mirrored();
+            controls[10].enabled = !view.pending() && view.canMirror();
             controls[13].enabled = view.ready();
             controls[14].enabled = view.ready() && view.canBuild();
             controls[17].selected = !view.layers().full();

@@ -80,9 +80,15 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         p.facing = face.ordinal();
         p.dimension = dimension;
         p.controller = Settings.channel(terminal, ControllerProfile.CHANNEL);
-        p.tier = Settings.channel(terminal, ControllerProfile.TIER);
+        p.tier = layoutKey(terminal);
         p.build = build;
         network.sendToServer(p);
+    }
+
+    // A cleanroom has no tier. Use the existing layout check to veto stale dimension requests.
+    private static int layoutKey(ItemStack terminal) {
+        return Cleanroom.matches(ControllerProfile.selected(terminal)) ? -Cleanroom.read(terminal).signature()
+            : Settings.channel(terminal,ControllerProfile.TIER);
     }
 
     @Override public void toBytes(ByteBuf buf) {
@@ -166,7 +172,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         if (player instanceof FakePlayer || !player.isEntityAlive() || player.openContainer != player.inventoryContainer
             || held == null || held.getItem() != AdvancedTerminal.ITEM || dimension != player.dimension
             || controller != Settings.channel(held, ControllerProfile.CHANNEL)
-            || tier != Settings.channel(held, ControllerProfile.TIER)
+            || tier != layoutKey(held)
             || !validHit(hitX) || !validHit(hitY) || !validHit(hitZ)
             || focus < 0 || focus > 8 || facing < 2 || facing > 5 || side < 0 || side > 5) return;
         ItemStack model = ControllerProfile.selected(held);
@@ -198,6 +204,10 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             offset = shape.anchor(face, mirror, focus);
         }
         int px = anchor.posX - offset.posX, py = anchor.posY - offset.posY, pz = anchor.posZ - offset.posZ;
+        if (Cleanroom.matches(model) && (mirror || py-Cleanroom.read(held).height+1 < 0 || py >= world.getHeight())) {
+            TerminalItem.say(player, mirror ? "mirrorDenied" : "projectBlocked");
+            return;
+        }
         // Never place from client coordinates. They only veto a preview that has gone stale.
         if (request != 0 && (px != expectedX || py != expectedY || pz != expectedZ)) {
             TerminalItem.say(player, "projectChanged");

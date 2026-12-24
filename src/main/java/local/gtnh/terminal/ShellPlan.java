@@ -16,6 +16,7 @@ import gregtech.api.metatileentity.implementations.MTEHatch;
 import gregtech.common.blocks.BlockCasings5;
 import local.gtnh.terminal.mixin.StructureUtilityAccessor;
 import gregtech.common.tileentities.machines.multi.MTEDistillationTower;
+import gregtech.common.tileentities.machines.multi.MTECleanroom;
 import gregtech.common.tileentities.machines.multi.MTEElectricBlastFurnace;
 import net.minecraft.block.Block;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -23,8 +24,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
 
-/** Material take-off and casing-only construction for the two supported GT layouts.
- * Traverse the installed machine's pieces so all rotations and flips use StructureLib's own transform. */
+/** Material take-off and casing construction using the installed controller's facing. */
 final class ShellPlan {
     private final EntityPlayerMP actor;
     private final TileEntity controller;
@@ -32,7 +32,7 @@ final class ShellPlan {
     private final Settings settings;
     private final List<Cell> cells = new ArrayList<>();
     private int blocked, manual, unloaded;
-    private boolean furnace;
+    private boolean furnace, room;
     private int height;
 
     ShellPlan(EntityPlayerMP actor, TileEntity controller, Settings settings) {
@@ -42,9 +42,27 @@ final class ShellPlan {
         this.settings = settings;
     }
     static boolean supports(IConstructable target) {
-        return target.getClass() == MTEElectricBlastFurnace.class || target.getClass() == MTEDistillationTower.class;
+        return target.getClass() == MTEElectricBlastFurnace.class || target.getClass() == MTEDistillationTower.class
+            || target.getClass() == MTECleanroom.class;
+    }
+    static boolean use(IConstructable target, Settings settings) {
+        return target.getClass() == MTECleanroom.class || (settings.shellOnly && supports(target));
     }
     void scan(IConstructable target, ItemStack trigger) {
+        room = target.getClass() == MTECleanroom.class;
+        if (room) {
+            Cleanroom.read(trigger).world(controller,(x,y,z,filter) -> {
+                if (!world.blockExists(x,y,z)) { unloaded++; return; }
+                Block block = Cleanroom.block(filter);
+                int meta = Cleanroom.meta(filter);
+                if (world.getBlock(x,y,z) == block && world.getBlockMetadata(x,y,z) == meta) return;
+                if (TerminalItem.isHatchAt(world.getTileEntity(x,y,z))) return;
+                // Never replace a door, glass, an existing machine or anything in the interior.
+                if (!world.isAirBlock(x,y,z) || world.getTileEntity(x,y,z) != null) { blocked++; return; }
+                cells.add(new Cell(x,y,z,block,meta));
+            });
+            return;
+        }
         furnace = target instanceof MTEElectricBlastFurnace;
         if (furnace) {
             MTEElectricBlastFurnace machine = (MTEElectricBlastFurnace) target;
@@ -96,6 +114,13 @@ final class ShellPlan {
     private Block casing() { return furnace ? GregTechAPI.sBlockCasings1 : GregTechAPI.sBlockCasings4; }
     private int casingMeta() { return furnace ? 11 : 1; }
     void report(MeMaterials me) {
+        if (room) {
+            bill(Cleanroom.block(false),Cleanroom.CASING,me);
+            bill(Cleanroom.block(true),Cleanroom.FILTER,me);
+            TerminalItem.say(actor,"roomHatches");
+            feedback();
+            return;
+        }
         if (furnace) bill(GregTechAPI.sBlockCasings5, BlockCasings5.getMetaFromCoilHeat(settings.material()), me);
         bill(casing(), casingMeta(), me);
         if (!settings.shellOnly) TerminalItem.say(actor,"hatchEstimate");
@@ -114,9 +139,17 @@ final class ShellPlan {
         TerminalItem.say(actor, me == null ? "bill" : "aeBill", example.func_151000_E(), needed, have, Math.max(0, needed-have));
     }
     void build(IItemSource inventory, int budget) {
+        build(inventory,budget,0,false);
+    }
+    int build(IItemSource inventory, int budget, long previous, boolean batch) {
         int placed = 0;
         for (Cell cell : cells) {
             if (placed >= budget) break;
+            if (room && (!world.blockExists(cell.x,cell.y,cell.z)
+                || !world.isAirBlock(cell.x,cell.y,cell.z) || world.getTileEntity(cell.x,cell.y,cell.z) != null)) {
+                blocked++;
+                continue;
+            }
             ItemStack example = new ItemStack(cell.block,1,cell.meta);
             if (!world.canMineBlock(actor,cell.x,cell.y,cell.z) || !actor.canPlayerEdit(cell.x,cell.y,cell.z,1,example)) {
                 blocked++;
@@ -128,13 +161,14 @@ final class ShellPlan {
             if (StructureUtility.survivalPlaceBlock(cell.block,cell.meta,world,cell.x,cell.y,cell.z,source,actor,null)
                     == PlaceResult.ACCEPT && world.getBlock(cell.x,cell.y,cell.z) == cell.block) placed++;
         }
+        if (batch && placed == budget && cells.size() > placed) return placed;
         if (placed == cells.size() && blocked == 0 && unloaded == 0) {
-            TerminalItem.say(actor, manual == 0 ? "constructionDone" : "shellNeedsMuffler", placed);
-            return;
+            TerminalItem.say(actor, room ? "roomDone" : manual == 0 ? "constructionDone" : "shellNeedsMuffler", previous+placed);
         } else {
-            TerminalItem.say(actor, "shellPlaced", placed, cells.size() - placed);
+            TerminalItem.say(actor, "shellPlaced", previous+placed, cells.size() - placed);
+            feedback();
         }
-        feedback();
+        return 0;
     }
     private void feedback() {
         if (manual != 0) TerminalItem.say(actor,"muffler");

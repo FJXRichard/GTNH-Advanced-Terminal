@@ -142,6 +142,8 @@ public final class Settings {
     ItemStack trigger(ItemStack held, IConstructable target, int id) {
         ItemStack result = held.copy();
         ControllerProfile.clear(result);
+        if (!(target instanceof gregtech.common.tileentities.machines.multi.MTECleanroom))
+            Cleanroom.reset(result);
         if (!HAS_MACHINE_CHANNELS) {
             setChannel(result, LEGACY_NO_HATCH, shellOnly ? 1 : 0);
             setChannel(result, HATCH, 0);

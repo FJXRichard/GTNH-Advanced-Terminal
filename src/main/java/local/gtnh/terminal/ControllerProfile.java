@@ -21,7 +21,7 @@ public final class ControllerProfile {
     private ControllerProfile() {}
 
     public static boolean select(ItemStack terminal, ItemStack controller) {
-        if (terminal == null || terminal.getItem() != AdvancedTerminal.ITEM || machine(controller) == null) return false;
+        if (terminal == null || terminal.getItem() != AdvancedTerminal.ITEM || !supported(controller)) return false;
         if (Settings.channel(terminal, CHANNEL) != controller.getItemDamage() + 1) clear(terminal);
         Settings.setChannel(terminal, CHANNEL, controller.getItemDamage() + 1);
         return true;
@@ -38,7 +38,11 @@ public final class ControllerProfile {
         Item item = Item.getItemFromBlock(GregTechAPI.sBlockMachines);
         if (key <= 0 || key > GregTechAPI.METATILEENTITIES.length || item == null) return null;
         ItemStack controller = new ItemStack(item, 1, key - 1);
-        return machine(controller) == null ? null : controller;
+        return supported(controller) ? controller : null;
+    }
+
+    private static boolean supported(ItemStack model) {
+        return machine(model) != null || Cleanroom.matches(model);
     }
 
     public static Set<String> channels(ItemStack controller) {
@@ -90,7 +94,7 @@ public final class ControllerProfile {
     }
 
     public static boolean isReference(String channel) {
-        return CHANNEL.equals(channel) || TIER.equals(channel);
+        return CHANNEL.equals(channel) || TIER.equals(channel) || Cleanroom.CHANNEL.equals(channel);
     }
 
     static MTEEnhancedMultiBlockBase<?> machine(ItemStack stack) {

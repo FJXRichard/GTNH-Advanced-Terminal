@@ -19,6 +19,8 @@ import gregtech.api.enums.HeatingCoilLevel;
 import gregtech.common.blocks.BlockCasings5;
 import local.gtnh.terminal.AdvancedTerminal;
 import local.gtnh.terminal.ControllerProfile;
+import local.gtnh.terminal.Cleanroom;
+import local.gtnh.terminal.Cleanroom.Axis;
 import local.gtnh.terminal.Settings;
 import local.gtnh.terminal.ProjectionShape;
 import local.gtnh.terminal.StructureTiers;
@@ -55,7 +57,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private int profileRepeat;
     private int numberPage, glassPage;
 
-    private enum Menu { MAIN, OTHER, MACHINE, DIMENSIONS, TIERS, GLASS_TIER, VALUES, NUMBER }
+    private enum Menu { MAIN, OTHER, MACHINE, DIMENSIONS, ROOM, TIERS, GLASS_TIER, VALUES, NUMBER }
+    private static final int ROOM_FIRST = 60, ROOM_RESET = 69;
+    private Cleanroom room;
+    private Axis editingAxis;
     private Menu menu = Menu.MAIN;
     private Menu channelMenu = Menu.MAIN;
     private String channel;
@@ -100,15 +105,29 @@ public final class TerminalScreen extends TerminalPanelScreen {
             }
             button(OTHER, PADDING, MATERIAL_Y, contentWidth, TOGGLE_HEIGHT, tr("materials"));
             button(TIER, right - 100, 8, 100, TOGGLE_HEIGHT, "").visible = hasTiers;
-            button(2, PRIMARY_X, REPEAT_Y, 25, TOGGLE_HEIGHT, "-");
-            button(3, right - 25, REPEAT_Y, 25, TOGGLE_HEIGHT, "+");
-            button(DIMENSIONS, PRIMARY_X + 29, REPEAT_Y, right - PRIMARY_X - 58, TOGGLE_HEIGHT, "").visible = hasDimensions;
+            if (room == null) {
+                button(2, PRIMARY_X, REPEAT_Y, 25, TOGGLE_HEIGHT, "-");
+                button(3, right - 25, REPEAT_Y, 25, TOGGLE_HEIGHT, "+");
+                button(DIMENSIONS, PRIMARY_X + 29, REPEAT_Y, right - PRIMARY_X - 58, TOGGLE_HEIGHT, "").visible = hasDimensions;
+            } else button(DIMENSIONS,PRIMARY_X,REPEAT_Y,right-PRIMARY_X,TOGGLE_HEIGHT,tr("roomEdit"));
             button(4, PRIMARY_X, SHELL_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
             button(8, PRIMARY_X, AE_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
             button(PROJECT, PADDING, PROJECT_Y, contentWidth, 25, tr("project"));
             return;
         }
         button(BACK, PADDING, 5, 23, 18, "<");
+        if (menu == Menu.ROOM) {
+            for (Axis axis : Axis.values()) {
+                int y = 48 + axis.ordinal()*32, id = ROOM_FIRST + 3*axis.ordinal();
+                int n = room.get(axis);
+                button(id,122,y,30,24,"-").enabled = n > axis.min;
+                button(id+1,156,y,96,24,Integer.toString(n));
+                button(id+2,256,y,30,24,"+").enabled = n < 15;
+            }
+            button(ROOM_RESET,14,243,129,24,tr("roomReset"));
+            button(ROOM_RESET+1,157,243,129,24,tr("roomDoneButton"));
+            return;
+        }
         if (menu == Menu.MACHINE || menu == Menu.OTHER) {
             TerminalButton machine = button(MACHINE, 156, 5, 66, 18, tr("thisMachine"));
             machine.selected = menu == Menu.MACHINE;
@@ -121,9 +140,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
             number = new GuiTextField(fontRendererObj, 18, 67, WIDTH - 36, 14);
             number.setEnableBackgroundDrawing(false);
             number.setMaxStringLength(8);
-            int current = Settings.channel(held(), channel);
+            int current = editingAxis == null ? Settings.channel(held(), channel) : room.get(editingAxis);
             if (current > 0) number.setText(Integer.toString(current));
             number.setFocused(true);
+            if (editingAxis != null) number.setSelectionPos(0);
             button(APPLY, 14, 90, WIDTH - 28, 20, tr("apply"));
             return;
         }
@@ -159,6 +179,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
         profileRepeat = repeat;
         ItemStack controller = ControllerProfile.selected(stack);
         hasController = controller != null;
+        room = Cleanroom.matches(controller) ? Cleanroom.read(stack) : null;
         machineKeys = ControllerProfile.channels(controller);
         hasTiers = controller != null && !StructureTiers.choices(controller).isEmpty();
         geometry = "";
@@ -169,7 +190,21 @@ public final class TerminalScreen extends TerminalPanelScreen {
             geometry = shape == null ? tr("nativeOnly") : StatCollector.translateToLocalFormatted(
                 "terminal.geometry",shape.width(),shape.height(),shape.depth());
         }
-        hasDimensions = !dimensions().isEmpty();
+        hasDimensions = room != null || !dimensions().isEmpty();
+        if (room != null) geometry = roomSize();
+    }
+
+    private String roomSize() {
+        return StatCollector.translateToLocalFormatted("terminal.roomSize",room.length,room.width,room.height);
+    }
+
+    private void saveRoom(Axis axis, int value) {
+        ItemStack stack = held();
+        if (!Cleanroom.matches(ControllerProfile.selected(stack))) { open(Menu.MAIN); return; }
+        if (axis == null) Cleanroom.reset(stack);
+        else Cleanroom.read(stack).set(stack,axis,value);
+        StructureLib.instance().proxy().uploadChannels(stack);
+        open(Menu.ROOM);
     }
 
     private List<String> dimensions() {
@@ -191,6 +226,11 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void open(Menu view) {
+        if (view != Menu.NUMBER) editingAxis = null;
+        if (view == Menu.ROOM) {
+            profile();
+            if (room == null) { open(Menu.MAIN); return; }
+        }
         menu = view;
         offset = 0;
         options.clear();
@@ -277,7 +317,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private void back() {
         switch (menu) {
             case TIERS: open(Menu.MAIN); break;
-            case NUMBER: open(Menu.VALUES); scroll(numberPage); break;
+            case NUMBER:
+                if (editingAxis != null) open(Menu.ROOM);
+                else { open(Menu.VALUES); scroll(numberPage); }
+                break;
             case VALUES:
                 if (Settings.GLASS.equals(channel)) { open(Menu.GLASS_TIER); scroll(glassPage); }
                 else returnToChannelMenu();
@@ -342,12 +385,24 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void activate(GuiButton button) {
+        if (menu == Menu.ROOM && button.id >= ROOM_FIRST) {
+            if (button.id == ROOM_RESET) saveRoom(null,0);
+            else if (button.id == ROOM_RESET+1) open(Menu.MAIN);
+            else {
+                int index = button.id-ROOM_FIRST;
+                Axis axis = Axis.values()[index/3];
+                int delta = (index%3-1)*(isShiftKeyDown()?5:1);
+                if (delta == 0) { editingAxis=axis; open(Menu.NUMBER); }
+                else saveRoom(axis,Math.max(axis.min,Math.min(15,room.get(axis)+delta)));
+            }
+            return;
+        }
         switch (button.id) {
             case OTHER: openMaterials(); break;
             case MACHINE: if (menu != Menu.MACHINE) open(Menu.MACHINE); break;
             case ALL: if (menu != Menu.OTHER) open(Menu.OTHER); break;
             case TIER: open(Menu.TIERS); break;
-            case DIMENSIONS: open(Menu.DIMENSIONS); break;
+            case DIMENSIONS: open(room != null ? Menu.ROOM : Menu.DIMENSIONS); break;
             case PROJECT:
                 if (((TerminalContainer)inventorySlots).pendingActions == 0 && projectable
                     && WorldProjection.begin(held(), ((TerminalContainer)inventorySlots).projectionReach)) mc.thePlayer.closeScreen();
@@ -371,6 +426,11 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     private void applyNumber() {
         validNumber = number.getText().matches("[0-9]{1,8}");
+        if (editingAxis != null) {
+            validNumber = validNumber && editingAxis.valid(Integer.parseInt(number.getText()));
+            if (validNumber) saveRoom(editingAxis,Integer.parseInt(number.getText()));
+            return;
+        }
         if (validNumber) select(channel, Integer.parseInt(number.getText()));
     }
 
@@ -488,7 +548,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
             if (menu == Menu.MAIN && x >= PADDING && x < WIDTH - PADDING) {
                 Settings state = new Settings(held());
                 if (y >= REPEAT_Y && y < REPEAT_Y + TOGGLE_HEIGHT) {
-                    if (hasDimensions) hint(mx, my, tr("dimensionsHint"), tr("repeatHint"));
+                    if (room != null) hint(mx,my,tr("roomHint"),tr("roomRoof"));
+                    else if (hasDimensions) hint(mx, my, tr("dimensionsHint"), tr("repeatHint"));
                     else hint(mx, my, tr("repeatScope"), tr("repeatHint"));
                 } else if (x >= PRIMARY_X && y >= MODE_Y && y < MODE_Y + TOGGLE_HEIGHT && state.operation() == Settings.BUILD) {
                     int i = (x - PRIMARY_X) / 71;
@@ -577,12 +638,27 @@ public final class TerminalScreen extends TerminalPanelScreen {
         } else {
             String heading;
             if (menu == Menu.MACHINE || menu == Menu.OTHER) heading = tr("materials");
+            else if (menu == Menu.ROOM) heading = tr("roomEdit");
+            else if (editingAxis != null) heading = tr(editingAxis.label);
             else if (menu == Menu.DIMENSIONS) heading = tr("dimensions");
             else heading = menu == Menu.GLASS_TIER ? tr("voltage") : channelLabel();
             if (glassTier != null && menu == Menu.VALUES) heading += " · " + ChannelCatalog.voltage(glassTier);
             line(trim(heading,menu == Menu.MACHINE || menu == Menu.OTHER ? 116 : WIDTH-44),37,10);
-            if (menu == Menu.NUMBER) {
-                line(tr(validNumber ? "manualHint" : "invalidNumber"), 14, 46);
+            if (menu == Menu.ROOM) {
+                centered(roomSize(),WIDTH/2,30);
+                for (Axis axis : Axis.values()) {
+                    int y = 56 + axis.ordinal()*32;
+                    line(tr(axis.label),14,y);
+                    line(axis.min+"–15",83,y);
+                }
+                centered(tr("roomHint"),WIDTH/2,148);
+                drawRect(14,166,WIDTH-14,167,theme.divider);
+                centered(StatCollector.translateToLocalFormatted("terminal.roomParts",room.casings(),room.filters()),WIDTH/2,179);
+                centered(tr("roomRoof"),WIDTH/2,201);
+                centered(tr("roomHatches"),WIDTH/2,218);
+            } else if (menu == Menu.NUMBER) {
+                line(editingAxis == null ? tr(validNumber ? "manualHint" : "invalidNumber")
+                    : StatCollector.translateToLocalFormatted(validNumber ? "terminal.roomRange" : "terminal.roomInvalid",editingAxis.min),14,46);
                 theme.field.drawFramed(mc, 14, 61, WIDTH - 28, 20);
                 number.setTextColor(theme.field.text);
                 number.drawTextBox();
@@ -605,13 +681,13 @@ public final class TerminalScreen extends TerminalPanelScreen {
         boolean build = state.operation() == Settings.BUILD;
         boolean sync = ((TerminalContainer)inventorySlots).pendingActions > 0;
         int textX = CONTROLLER_X + CONTROLLER_SIZE + 7;
-        int room = WIDTH - PADDING - textX - (hasTiers ? 105 : 0);
+        int headerWidth = WIDTH - PADDING - textX - (hasTiers ? 105 : 0);
         theme.field.drawFramed(mc, CONTROLLER_X, CONTROLLER_Y, CONTROLLER_SIZE, CONTROLLER_SIZE);
-        line(trim(controller == null ? tr("title") : controller.getDisplayName(), room), textX, 8);
-        line(trim(controller == null ? tr("controllerDrop") : geometry, room), textX, 21);
+        line(trim(controller == null ? tr("title") : controller.getDisplayName(), headerWidth), textX, 8);
+        line(trim(controller == null ? tr("controllerDrop") : geometry, headerWidth), textX, 21);
         drawRect(PADDING,36,WIDTH-PADDING,37,theme.divider);
         line(tr("operation"),PADDING,OP_Y+7);
-        line(tr("repeat"),PADDING,REPEAT_Y+7);
+        line(tr(room == null ? "repeat" : "dimensions"),PADDING,REPEAT_Y+7);
         int height = copiedDimension(Settings.HEIGHT);
         int length = copiedDimension(Settings.LENGTH);
         boolean copied = height > 0 || length > 0;
@@ -653,13 +729,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     break;
                 case DIMENSIONS:
                     button.visible = hasDimensions;
-                    button.displayString = trim(count + "  ·  " + tr("dimensions"),button.labelWidth()-3);
+                    button.displayString = trim(room != null ? tr("roomEdit") : count + "  ·  " + tr("dimensions"),button.labelWidth()-3);
                     break;
                 case 2: button.enabled = copied || state.repeat > 1; break;
                 case 3: button.enabled = copied || state.repeat < Settings.MAX_REPEAT; break;
                 case 4:
                     button.visible = build;
-                    button.displayString = tr(state.shellOnly ? "shellKeep" : "shellNative");
+                    button.enabled = room == null && !sync;
+                    button.displayString = tr(room != null ? "roomShell" : state.shellOnly ? "shellKeep" : "shellNative");
                     break;
                 case 8:
                     button.displayString = tr(!state.useAE ? "inventoryOnly" : !state.hasMELink ? "aeNoLink"
