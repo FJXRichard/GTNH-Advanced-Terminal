@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'local.gtnh.terminal'
-version = '2.1.2'
+version = '2.2.0'
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(8)

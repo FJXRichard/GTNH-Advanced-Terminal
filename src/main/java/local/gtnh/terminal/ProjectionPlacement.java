@@ -36,6 +36,7 @@ import net.minecraftforge.event.ForgeEventFactory;
 public final class ProjectionPlacement implements IMessage, IMessageHandler<ProjectionPlacement, IMessage> {
     private static final Map<EntityPlayerMP, ProjectionPlacement> pending = new ConcurrentHashMap<>();
     static SimpleNetworkWrapper network;
+    private static final int AIR = -1;
     private int x, y, z, side, facing, dimension, controller, tier;
     private float hitX, hitY, hitZ;
     private boolean build, mirror;
@@ -70,13 +71,19 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         p.expectedZ = pz;
         p.focus = focus;
         p.mirror = mirror;
-        p.x = hit.blockX;
-        p.y = hit.blockY;
-        p.z = hit.blockZ;
-        p.side = hit.sideHit;
-        p.hitX = (float)(hit.hitVec.xCoord - p.x);
-        p.hitY = (float)(hit.hitVec.yCoord - p.y);
-        p.hitZ = (float)(hit.hitVec.zCoord - p.z);
+        if (hit == null) {
+            p.x=px; p.y=py; p.z=pz;
+            p.side=AIR;
+            p.hitX=p.hitY=p.hitZ=.5f;
+        } else {
+            p.x = hit.blockX;
+            p.y = hit.blockY;
+            p.z = hit.blockZ;
+            p.side = hit.sideHit;
+            p.hitX = (float)(hit.hitVec.xCoord - p.x);
+            p.hitY = (float)(hit.hitVec.yCoord - p.y);
+            p.hitZ = (float)(hit.hitVec.zCoord - p.z);
+        }
         p.facing = face.ordinal();
         p.dimension = dimension;
         p.controller = Settings.channel(terminal, ControllerProfile.CHANNEL);
@@ -174,7 +181,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             || controller != Settings.channel(held, ControllerProfile.CHANNEL)
             || tier != layoutKey(held)
             || !validHit(hitX) || !validHit(hitY) || !validHit(hitZ)
-            || focus < 0 || focus > 8 || facing < 2 || facing > 5 || side < 0 || side > 5) return;
+            || focus < 0 || focus > 8 || facing < 0 || facing > 5 || side < AIR || side > 5) return;
         ItemStack model = ControllerProfile.selected(held);
         if (model == null) return;
         Settings settings = new Settings(held);
@@ -183,16 +190,38 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             return;
         }
         ForgeDirection face = ForgeDirection.getOrientation(facing);
-        ForgeDirection normal = ForgeDirection.getOrientation(side);
-        ChunkCoordinates anchor = new ChunkCoordinates(x + normal.offsetX, y + normal.offsetY, z + normal.offsetZ);
-        double reach = AdvancedTerminal.projectionReach;
+        boolean air = side == AIR;
+        int reach = AdvancedTerminal.projectionReach;
         Vec3 eye = Vec3.createVectorHelper(player.posX, player.posY + player.getEyeHeight(), player.posZ);
-        // Aim just inside the actual hit face, including slabs and other non-full support blocks.
-        Vec3 point = Vec3.createVectorHelper(x + (double)hitX - .001 * normal.offsetX,
-            y + (double)hitY - .001 * normal.offsetY, z + (double)hitZ - .001 * normal.offsetZ);
-        if (eye.distanceTo(point) > reach + .05 || !world.blockExists(x,y,z)) {
-            TerminalItem.say(player, "projectBlocked");
-            return;
+        ForgeDirection normal;
+        ChunkCoordinates anchor;
+        if (air) {
+            if (request <= 0 || focus != 0 || x != expectedX || y != expectedY || z != expectedZ) return;
+            AirPlacement result = AirPlacement.check(world,eye,reach,x,y,z);
+            if (result != AirPlacement.READY) {
+                TerminalItem.say(player,result == AirPlacement.TOO_FAR ? "airTooFar"
+                    : result == AirPlacement.OBSCURED ? "airObscured" : "controllerUnloaded",reach);
+                return;
+            }
+            // Pass a real side to Forge, ItemBlock and the permission hooks even without a support block.
+            normal = ForgeDirection.UP;
+            side = normal.ordinal();
+            hitX=hitY=hitZ=.5f;
+            anchor = new ChunkCoordinates(x,y,z);
+        } else {
+            normal = ForgeDirection.getOrientation(side);
+            anchor = new ChunkCoordinates(x + normal.offsetX,y + normal.offsetY,z + normal.offsetZ);
+            Vec3 point = Vec3.createVectorHelper(x + (double)hitX - .001 * normal.offsetX,
+                y + (double)hitY - .001 * normal.offsetY, z + (double)hitZ - .001 * normal.offsetZ);
+            if (eye.distanceTo(point) > reach + .05 || !world.blockExists(x,y,z)) {
+                TerminalItem.say(player, "projectBlocked");
+                return;
+            }
+            MovingObjectPosition ray = world.rayTraceBlocks(eye, point);
+            if (ray == null || ray.blockX != x || ray.blockY != y || ray.blockZ != z || ray.sideHit != side) {
+                TerminalItem.say(player, "denied");
+                return;
+            }
         }
         ChunkCoordinates offset = new ChunkCoordinates(0,0,0);
         if (focus != 0) {
@@ -204,11 +233,11 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             offset = shape.anchor(face, mirror, focus);
         }
         int px = anchor.posX - offset.posX, py = anchor.posY - offset.posY, pz = anchor.posZ - offset.posZ;
-        if (Cleanroom.matches(model) && (mirror || py-Cleanroom.read(held).height+1 < 0 || py >= world.getHeight())) {
+        if (Cleanroom.matches(model) && (face.offsetY != 0 || mirror || py-Cleanroom.read(held).height+1 < 0 || py >= world.getHeight())) {
             TerminalItem.say(player, mirror ? "mirrorDenied" : "projectBlocked");
             return;
         }
-        // Never place from client coordinates. They only veto a preview that has gone stale.
+        // Reject a stale preview even if another pivot is still reachable.
         if (request != 0 && (px != expectedX || py != expectedY || pz != expectedZ)) {
             TerminalItem.say(player, "projectChanged");
             return;
@@ -219,9 +248,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             TerminalItem.say(player, "projectBlocked");
             return;
         }
-        MovingObjectPosition ray = world.rayTraceBlocks(eye, point);
-        if (ray == null || ray.blockX != x || ray.blockY != y || ray.blockZ != z || ray.sideHit != side
-            || !world.canMineBlock(player,px,py,pz) || !player.canPlayerEdit(px,py,pz,side,model)) {
+        if (!world.canMineBlock(player,px,py,pz) || !player.canPlayerEdit(px,py,pz,side,model)) {
             TerminalItem.say(player, "denied");
             return;
         }
@@ -251,17 +278,17 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             IGregTechTileEntity gt = (IGregTechTileEntity) tile;
             gt.setFrontFacing(face);
             target = TerminalItem.targetAt(tile);
-            if (mirror) {
-                if (!(target instanceof IAlignment)) {
-                    TerminalItem.say(player, "mirrorDenied");
-                    return;
-                }
+            if (target instanceof IAlignment) {
                 IAlignment alignment = (IAlignment)target;
-                alignment.checkedSetExtendedFacing(ProjectionShape.facing(face, true));
-                if (alignment.getExtendedFacing() != ProjectionShape.facing(face, true)) {
-                    TerminalItem.say(player, "mirrorDenied");
+                if (alignment.getExtendedFacing() != ProjectionShape.facing(face,mirror))
+                    alignment.checkedSetExtendedFacing(ProjectionShape.facing(face,mirror));
+                if (alignment.getExtendedFacing() != ProjectionShape.facing(face,mirror)) {
+                    TerminalItem.say(player,mirror ? "mirrorDenied" : "faceDenied");
                     return;
                 }
+            } else if (mirror) {
+                TerminalItem.say(player,"mirrorDenied");
+                return;
             }
             if (target == null || gt.getFrontFacing() != face || gt.getMetaTileID() != model.getItemDamage()
                 || ForgeEventFactory.onPlayerBlockPlace(player,before,normal).isCanceled()

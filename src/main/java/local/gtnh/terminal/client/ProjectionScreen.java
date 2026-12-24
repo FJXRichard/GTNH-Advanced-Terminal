@@ -3,11 +3,15 @@ package local.gtnh.terminal.client;
 import java.util.Arrays;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.GuiTextField;
+import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.EnumChatFormatting;
 import net.minecraftforge.common.util.ForgeDirection;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.Display;
 
 /** Only controls. Vanilla keeps rendering the player's own view and the world-last projection. */
 final class ProjectionScreen extends GuiScreen {
@@ -20,6 +24,11 @@ final class ProjectionScreen extends GuiScreen {
     private boolean dispatching, changingPage;
     private int left, top;
     private float scale;
+    private static final int ROW = 39, FIELD = 40, FIELD_WIDTH = 68;
+    private GuiTextField coordinate;
+    private int editingAxis;
+    private boolean invalid, replaceCoordinate;
+    private final int[] pressed = new int[4];
 
     ProjectionScreen(WorldProjection view) { this(view,false); }
 
@@ -54,28 +63,30 @@ final class ProjectionScreen extends GuiScreen {
     }
 
     private void main() {
+        add(19,7,19,54,view.facingLabel());
+        add(56,63,19,54,tr("floating"));
         for (int i=0; i<3; i++) {
-            add(2*i, 7, 29 + i*19, 41, tr("move" + (2*i)));
-            add(2*i+1, 100, 29 + i*19, 41, tr("move" + (2*i+1)));
+            add(2*i, 7, ROW + i*19, 31, tr("move" + (2*i)));
+            add(2*i+1, 110, ROW + i*19, 31, tr("move" + (2*i+1)));
         }
-        add(6,7,86,21,"<");
-        add(7,120,86,21,">");
-        add(8,7,105,41,"-90°");
-        add(9,100,105,41,"+90°");
-        add(10,50,105,48,tr("flip"));
-        add(11,7,124,65,tr("restorePose"));
-        add(12,76,124,65,tr("follow"));
-        add(17,7,144,65,tr("layers"));
-        add(18,76,144,65,tr("align"));
-        add(13,7,185,65,tr("onlyController"));
-        add(14,76,185,65,tr("placeBuild"));
-        add(15,7,206,134,tr("keepPosition"));
+        add(6,7,96,21,"<");
+        add(7,120,96,21,">");
+        add(8,7,115,41,"-90°");
+        add(9,100,115,41,"+90°");
+        add(10,50,115,48,tr("flip"));
+        add(11,7,134,65,tr("restorePose"));
+        add(12,76,134,65,tr("follow"));
+        add(17,7,153,65,tr("layers"));
+        add(18,76,153,65,tr("align"));
+        add(13,7,191,65,tr("onlyController"));
+        add(14,76,191,65,tr("placeBuild"));
+        add(15,7,210,134,tr("keepPosition"));
     }
 
     @SuppressWarnings("unchecked")
     TerminalButton add(int id, int x, int y, int w, String label) {
         TerminalButton b = new TerminalButton(id, left + Math.round(x*scale), top + Math.round(y*scale),
-            w, 18, label, false, scale);
+            w, 18, label, id==19, scale);
         controls[id] = b;
         buttonList.add(b);
         return b;
@@ -85,10 +96,12 @@ final class ProjectionScreen extends GuiScreen {
         if (view.layers() == null) return;
         for (TerminalButton b : controls) if (b != null) b.enabled = !view.pending();
         if (page == null) {
+            controls[19].displayString = view.facingLabel();
+            controls[56].selected = view.floating();
             controls[10].selected = view.mirrored();
             controls[10].enabled = !view.pending() && view.canMirror();
-            controls[13].enabled = view.ready();
-            controls[14].enabled = view.ready() && view.canBuild();
+            controls[13].enabled = !invalid && view.ready();
+            controls[14].enabled = !invalid && view.ready() && view.canBuild();
             controls[17].selected = !view.layers().full();
             controls[18].selected = view.alignment.plan != null;
         } else if (!view.pending()) page.update();
@@ -115,14 +128,40 @@ final class ProjectionScreen extends GuiScreen {
             case 13: case 14: view.confirm(id == 14); break;
             case 17: show(new LayerPanel(this,view)); break;
             case 18: view.alignment.enter(); show(new AlignmentPanel(this,view)); break;
+            case 19: show(new FacingPanel(this,view)); break;
+            case 56: view.toggleFloating(); break;
             default: return;
         }
         refresh();
     }
 
     @Override protected void keyTyped(char c, int key) {
+        if (coordinate != null) {
+            if (key == Keyboard.KEY_ESCAPE) { coordinate=null; invalid=false; }
+            else if (key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER) submitCoordinate();
+            else if (key == Keyboard.KEY_TAB) {
+                if (submitCoordinate()) editCoordinate((editingAxis+(isShiftKeyDown()?2:1))%3);
+            } else if (c == '-' || c >= '0' && c <= '9') {
+                if (replaceCoordinate) coordinate.setText(String.valueOf(c));
+                else coordinate.writeText(String.valueOf(c));
+                replaceCoordinate = false;
+                invalid = false;
+            } else if (key == Keyboard.KEY_BACK || key == Keyboard.KEY_DELETE || key == Keyboard.KEY_LEFT
+                || key == Keyboard.KEY_RIGHT || key == Keyboard.KEY_HOME || key == Keyboard.KEY_END
+                || c == 1 || c == 3 || c == 22 || c == 24) {
+                coordinate.textboxKeyTyped(c,key);
+                replaceCoordinate = c == 1;
+                invalid = false;
+            }
+            refresh();
+            return;
+        }
         if (page != null && page.key(c,key)) { refresh(); return; }
         if (Keyboard.isRepeatEvent()) return;
+        if (key != Keyboard.KEY_NONE && key == mc.gameSettings.keyBindInventory.getKeyCode()) {
+            view.inventory(this);
+            return;
+        }
         if (key == Keyboard.KEY_ESCAPE) {
             if (page == null || view.pending()) mc.displayGuiScreen(null);
             else page.back();
@@ -133,14 +172,87 @@ final class ProjectionScreen extends GuiScreen {
         }
     }
 
+    private void editCoordinate(int axis) {
+        editingAxis=axis;
+        invalid=false;
+        coordinate=new GuiTextField(fontRendererObj,FIELD+14,ROW+axis*19+5,FIELD_WIDTH-17,10);
+        coordinate.setEnableBackgroundDrawing(false);
+        coordinate.setMaxStringLength(12);
+        coordinate.setText(Integer.toString(view.coordinate(axis)));
+        coordinate.setFocused(true);
+        coordinate.setSelectionPos(0);
+        replaceCoordinate=true;
+        movement(false);
+    }
+
+    private boolean submitCoordinate() {
+        if (coordinate == null) return true;
+        try {
+            int target = Integer.parseInt(coordinate.getText().trim());
+            if (editingAxis == 1 ? target < 0 || target > view.maxY() : target < -30000000 || target >= 30000000)
+                throw new NumberFormatException();
+            view.coordinate(editingAxis,target);
+            coordinate=null;
+            invalid=false;
+            return true;
+        } catch (NumberFormatException badCoordinate) {
+            invalid=true;
+            return false;
+        }
+    }
+
+    private int fieldAt(int x, int y) {
+        return x>=FIELD && x<FIELD+FIELD_WIDTH && y>=ROW && y<ROW+56 ? (y-ROW)/19 : -1;
+    }
+
     private int local(int value, int origin) { return (int)Math.floor((value-origin)/scale); }
 
+    @Override public void updateScreen() {
+        if (coordinate != null) coordinate.updateCursorCounter();
+        movement(Display.isActive());
+    }
+
+    // Poll only the four movement bindings. Enabling all gameplay input would also drop items or attack.
+    private void movement(boolean focused) {
+        boolean walk = focused && mc.currentScreen == this && coordinate == null && (page == null || !page.editing());
+        GameSettings s = mc.gameSettings;
+        moveKey(0,s.keyBindForward,walk);
+        moveKey(1,s.keyBindBack,walk);
+        moveKey(2,s.keyBindLeft,walk);
+        moveKey(3,s.keyBindRight,walk);
+    }
+
+    private void moveKey(int index, KeyBinding binding, boolean walk) {
+        int key = binding.getKeyCode();
+        int next = walk && key>0 && key<Keyboard.KEYBOARD_SIZE && Keyboard.isKeyDown(key) ? key : 0;
+        if (pressed[index] != 0 && pressed[index] != next) KeyBinding.setKeyBindState(pressed[index],false);
+        if (next != 0) KeyBinding.setKeyBindState(next,true);
+        pressed[index] = next;
+    }
+
+    @Override public void onGuiClosed() {
+        movement(false);
+        super.onGuiClosed();
+    }
+
     @Override protected void mouseClicked(int x, int y, int button) {
+        if (page == null && !view.pending()) {
+            int a = fieldAt(local(x,left),local(y,top));
+            if (coordinate != null && a == editingAxis && button==0) {
+                replaceCoordinate=false;
+                coordinate.mouseClicked(local(x,left),local(y,top),button);
+                return;
+            }
+            boolean wasEditing = coordinate != null;
+            if (!submitCoordinate()) return;
+            if (button==0 && a>=0) { editCoordinate(a); return; }
+            if (wasEditing && button!=0) return;
+        }
         if (page != null && !view.pending()) {
             page.submit();
             if (button == 0 && page.click(local(x,left),local(y,top))) { refresh(); return; }
         }
-        if (button == 1 && isShiftKeyDown()) {
+        if (button == 1 && isShiftKeyDown() && !(page instanceof FacingPanel)) {
             view.confirm(view.canBuild());
             refresh();
         } else if (button == 2 && !view.pending()) {
@@ -177,6 +289,7 @@ final class ProjectionScreen extends GuiScreen {
     }
 
     boolean scroll(int x, int y, int step) {
+        if (!submitCoordinate()) return true;
         if (page != null) page.submit();
         boolean handled = page != null && page.wheel(local(x,left),local(y,top),step);
         if (!handled) view.turn(step);
@@ -203,8 +316,11 @@ final class ProjectionScreen extends GuiScreen {
                 }
             } finally { GL11.glPopMatrix(); }
             super.drawScreen(mouseX,mouseY,partial);
-            if (page != null) {
-                String tip = page.tip(local(mouseX,left),local(mouseY,top));
+            if (coordinate == null) {
+                int x=local(mouseX,left), y=local(mouseY,top);
+                String tip = page != null ? page.tip(x,y) : fieldAt(x,y)>=0 ? tr("positionTip")
+                    : y>=19 && y<37 && x>=63 && x<117 ? tr("airTip")
+                    : y>=153 && y<171 && x>=76 && x<141 ? tr("alignTip") : null;
                 if (tip != null) drawHoveringText(fontRendererObj.listFormattedStringToWidth(tip,126),
                     mouseX,mouseY,fontRendererObj);
             }
@@ -213,15 +329,23 @@ final class ProjectionScreen extends GuiScreen {
 
     private void drawMain(int color) {
         line(view.title(),8,7,107,color);
-        line(tr("pinned") + "  ·  " + view.facingLabel() + (view.mirrored() ? "  " + tr("mirrored") : ""),
-            8,18,109,color);
-        for (int i=0;i<3;i++) center("XYZ".charAt(i) + " " + view.coordinate(i),49,34+19*i,50,color);
-        center(view.pivotLabel(),29,91,90,color);
-        String status = !view.canBuild() && view.ready() ? tr("onlyMode")
+        TerminalTheme theme=TerminalTheme.current();
+        for (int i=0;i<3;i++) {
+            int y=ROW+i*19;
+            theme.field.drawFramed(mc,FIELD,y,FIELD_WIDTH,18);
+            line("XYZ".substring(i,i+1),FIELD+4,y+5,9,theme.field.text);
+            if (coordinate != null && editingAxis == i) {
+                coordinate.setTextColor(theme.field.text);
+                coordinate.drawTextBox();
+            } else center(Integer.toString(view.coordinate(i)),FIELD+12,y+5,FIELD_WIDTH-15,theme.field.text);
+        }
+        center(view.pivotLabel(),29,101,90,color);
+        String status = invalid ? tr("positionInvalid") : coordinate != null ? tr("positionKeys")
+            : !view.canBuild() && view.ready() ? tr("onlyMode")
             : EnumChatFormatting.getTextWithoutFormattingCodes(view.status());
         java.util.List<?> lines = fontRendererObj.listFormattedStringToWidth(status,132);
         for (int i=0;i<Math.min(2,lines.size());i++)
-            center((String)lines.get(i),8,lines.size()>1 ? 165+i*9 : 170,132,color);
+            center((String)lines.get(i),8,lines.size()>1 ? 172+i*9 : 176,132,color);
     }
 
     void center(String label, int x, int y, int max, int color) {

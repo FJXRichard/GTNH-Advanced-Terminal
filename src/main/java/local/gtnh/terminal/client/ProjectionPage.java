@@ -29,6 +29,7 @@ abstract class ProjectionPage {
     boolean wheel(int x, int y, int step) { return false; }
     void drag(int x) {}
     void back() { screen.show(null); }
+    final boolean editing() { return input != null; }
     String tip(int x, int y) { return null; }
 
     final TerminalButton add(int id, int x, int y, int width, String label) {

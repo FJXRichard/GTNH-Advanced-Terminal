@@ -119,6 +119,7 @@ public class TerminalValidation {
     private int placedX, placedZ;
     private boolean projectionDone;
     private CleanroomCases cleanroom;
+    private AirCases air;
     private final VetoController projectionVeto = new VetoController();
     private volatile boolean verifiedVeto;
     private boolean sentVeto;
@@ -147,6 +148,11 @@ public class TerminalValidation {
     public void client(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 61) {
+            try { air.client(mc); }
+            catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+            return;
+        }
         if (stage == 60) {
             try { cleanroom.client(mc); }
             catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
@@ -225,8 +231,12 @@ public class TerminalValidation {
                         && mc.theWorld.getBlock(point.blockX,point.blockY,point.blockZ) == GregTechAPI.sBlockCasings1,
                         "actual casing face used as support: " + point);
                     clickButton(mc,3); clickButton(mc,3);
-                    require(!button(panel,13).enabled && !button(panel,14).enabled, "floating unsupported pose cannot commit");
-                    log("PASS visible side support on adjacent GT casings, disabled placement above the wall");
+                    require(!button(panel,13).enabled && !button(panel,14).enabled, "support mode requires a face");
+                    clickButton(mc,56);
+                    require(isSelected(button(panel,56)) && button(panel,13).enabled && button(panel,14).enabled,
+                        "floating mode can lift controller away from support");
+                    clickButton(mc,56);
+                    log("PASS visible side support and explicit switch to floating above the wall");
                     clickButton(mc,11);
                     clickButton(mc,1); clickButton(mc,3); clickButton(mc,5);
                     pose(placedX+1,161,placedZ+2);
@@ -1004,6 +1014,7 @@ public class TerminalValidation {
         Minecraft mc = Minecraft.getMinecraft();
         if (stage == 46 && event.phase == TickEvent.Phase.END) alignment.capture();
         if (stage == 60 && event.phase == TickEvent.Phase.END) cleanroom.capture(mc,directory);
+        if (stage == 61 && event.phase == TickEvent.Phase.END) air.capture(mc,directory);
         if (stage == 57 && !captured && event.phase == TickEvent.Phase.END) {
             ScreenShotHelper.saveScreenshot(directory, "terminal-2.1-empty-materials.png",
                 mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
@@ -1062,6 +1073,10 @@ public class TerminalValidation {
     }
     @SubscribeEvent
     public void player(TickEvent.PlayerTickEvent e) {
+        if (stage==61 && e.phase==TickEvent.Phase.START && e.player==Minecraft.getMinecraft().thePlayer) {
+            try { air.walk(Minecraft.getMinecraft()); }
+            catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+        }
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)) return;
         if (legacyGui) {
             if (stage == 31 && testSave != null
@@ -1100,6 +1115,15 @@ public class TerminalValidation {
         if (stage == 60) {
             try {
                 if (cleanroom.server((EntityPlayerMP)e.player)) {
+                    air = new AirCases((EntityPlayerMP)e.player,projectionX,projectionZ);
+                    stage = 61;
+                }
+            } catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+            return;
+        }
+        if (stage == 61) {
+            try {
+                if (air.server((EntityPlayerMP)e.player)) {
                     if (Boolean.getBoolean("terminal.validation.projectionOnly")) {
                         write("PASS world projection");
                         stage = 10;

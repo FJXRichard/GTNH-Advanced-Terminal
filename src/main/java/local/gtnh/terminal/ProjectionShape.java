@@ -113,6 +113,16 @@ public final class ProjectionShape {
         return mirror ? base.with(Flip.HORIZONTAL) : base;
     }
 
+    public boolean permits(ForgeDirection face, boolean mirror) {
+        if (probe == null) return face.offsetY == 0 && !mirror;
+        try {
+            return probe.isNewExtendedFacingValid(facing(face,mirror));
+        } catch (RuntimeException | LinkageError needsTile) {
+            // The server checks the installed controller's actual alignment before charging.
+            return true;
+        }
+    }
+
     public ChunkCoordinates anchor(ForgeDirection direction, boolean mirror, int index) {
         if (index == 0) return new ChunkCoordinates(0,0,0);
         int corner = index - 1;
