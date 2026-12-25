@@ -228,4 +228,4 @@
 
 ## 许可证
 
-本项目使用 [MIT 许可证](LICENSE)。Gradle Wrapper 按 Apache-2.0 分发，构建依赖沿用各自的许可证。
+本项目采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)，源码公开。第 2 条排除 Anthropic 及其关联方等主体的授权，并保留独立第三方为自身目的选择工具的权利。Gradle Wrapper 按 Apache-2.0 分发，构建依赖沿用各自的许可证。
