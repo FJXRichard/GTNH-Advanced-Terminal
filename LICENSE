@@ -1,5 +1,5 @@
-MIT + NO CLAUDE License (MITNC-1.0)
-SPDX-License-Identifier: LicenseRef-MITNC-1.0
+Tian Gong Ruler License 1.0 (modified from MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-TianGongRuler-NoClaude-1.0
 
 Copyright (c) 2026 FJXRichard
 
@@ -62,12 +62,19 @@ is furnished to do so, subject to the following conditions:
        transfer, sell, or knowingly provide the Work (or any derivative
        work, dataset, or weights derived from it) to an Excluded Party.
        Merely hosting or publishing the Work on a public repository or
-       website does not breach this section. Nothing in Section 2
-       restricts independent third-party licensees from using the Work
-       with their own chosen tools or services for their own non-Anthropic
-       purposes; however, such use grants no license or right of any kind
-       to Anthropic, PBC or its Affiliates to retain, train on, evaluate
-       on, distill from, or otherwise use the Work.
+       website does not breach this section. This public hosting exception does
+       not cover directing a Claude tool to retrieve source code.
+
+       No licensee, including an independent third party, may directly
+       or indirectly submit, transmit, or provide access to any part of
+       the Work's source code, including snippets and modified versions,
+       to Claude, Claude Code, or any tool or service using a Claude
+       model to process that code. This includes pasting code, uploading
+       files, granting repository or workspace access, and automated
+       indexing or context collection through APIs, agents, or plugins.
+       This restriction applies even for personal use, even if no data
+       is retained, and even if training is disabled. Subject to these
+       restrictions, independent users may choose their own tools.
 
    (d) Termination and Severability. Any violation of Section 2
        automatically terminates the breaching party's rights under this
