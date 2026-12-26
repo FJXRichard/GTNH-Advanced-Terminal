@@ -99,7 +99,8 @@ public final class TerminalItem extends ItemConstructableTrigger {
         }
         boolean replacing = player.isSneaking() && settings.replaceBlocks;
         if (settings.useAE && (replacing || !actor.capabilities.isCreativeMode)
-            && (player.isSneaking() || ShellPlan.supports(target))) {
+            && (player.isSneaking() || ShellPlan.supports(target)
+                || (settings.operation() == Settings.BUILD && target instanceof ISurvivalConstructable))) {
             me = MeMaterials.resolve(stack, world, actor, replacing ? MeMaterials.Access.EXCHANGE : MeMaterials.Access.TAKE);
             if (me == null) return true;
         }
@@ -132,10 +133,10 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
         }
         if (ShellPlan.use(target,settings) || (!constructing && ShellPlan.supports(target))) {
-            ShellPlan plan = new ShellPlan(actor, tile, settings);
+            ShellPlan plan = new ShellPlan(actor, tile, settings, me);
             plan.scan(target, trigger);
             if (!constructing) {
-                plan.report(me);
+                plan.report();
                 return true;
             }
             if (ShellPlan.use(target,settings)) {
@@ -148,6 +149,11 @@ public final class TerminalItem extends ItemConstructableTrigger {
             }
         } else if (!constructing) {
             say(actor, "nativePreview");
+            if (!creative && settings.operation() == Settings.BUILD && target instanceof ISurvivalConstructable) {
+                MaterialBill bill = new MaterialBill();
+                ConstructionStatus.scan(target,tile,trigger,actor,settings.shellOnly,new FluidConstruction(actor,me),bill);
+                bill.report(actor,me);
+            }
             return true;
         }
         if (actor.capabilities.isCreativeMode) {

@@ -185,13 +185,16 @@ public class TerminalValidation {
                     require(mc.thePlayer.rayTrace(32,1f) != null && mc.thePlayer.rayTrace(32,1f).blockZ == projectionZ
                         && mc.thePlayer.rayTrace(32,1f).sideHit == 1, "projection aim " + mc.thePlayer.rayTrace(32,1f));
                     projectionMouse(-1,120);
+                    require((int)ProjectionCases.field(ProjectionCases.view(),"rotation")==0,"wheel over terrain preserves facing");
+                    ProjectionCases.press(org.lwjgl.input.Keyboard.KEY_R,'r',false);
                     projectionMouse(2,0);
                     Class<?> view = local.gtnh.terminal.client.WorldProjection.class;
                     Field instance = view.getDeclaredField("INSTANCE");
                     instance.setAccessible(true);
-                    Method cycle = view.getDeclaredMethod("nextFocus");
-                    cycle.setAccessible(true);
-                    cycle.invoke(instance.get(null));
+                    ProjectionCases.press(org.lwjgl.input.Keyboard.KEY_TAB,'\t',false);
+                    require((int)ProjectionCases.field(ProjectionCases.view(),"focus")==9,"first Tab under controller");
+                    ProjectionCases.press(org.lwjgl.input.Keyboard.KEY_TAB,'\t',false);
+                    log("PASS R rotates in world, surface wheel neutral, Tab visits under-controller then first corner");
                     local.gtnh.terminal.ProjectionShape shape = local.gtnh.terminal.ProjectionShape.read(mc.thePlayer.getHeldItem());
                     ProjectionCases.shapes(shape);
                     java.util.Set<net.minecraft.util.ChunkCoordinates> corners = new java.util.HashSet<>();
@@ -600,19 +603,26 @@ public class TerminalValidation {
 
     // The isolated 2.9.3 client uses LWJGL3ify. Scope the modifier to this single Forge
     // event without editing the native SDL buffer or sending input to the user's desktop.
-    static void shiftRightClick() throws Exception {
+    interface ShiftAction { void run() throws Exception; }
+    static void withShift(ShiftAction action) throws Exception {
         Field keys = Class.forName("org.lwjglx.input.Keyboard").getField("sdlKeyPressedArray");
         Object saved = keys.get(null);
         Method code = Class.forName("org.lwjglx.input.KeyCodes").getDeclaredMethod("lwjglToSdlScancode",int.class);
         code.setAccessible(true);
         int index = (int)code.invoke(null,org.lwjgl.input.Keyboard.KEY_LSHIFT);
         try {
-            keys.set(null,java.nio.ByteBuffer.allocate(index+1).put(index,(byte)1));
+            keys.set(null,java.nio.ByteBuffer.allocate(1024).put(index,(byte)1));
             require(GuiScreen.isShiftKeyDown(),"Shift modifier available");
+            action.run();
+        } finally { keys.set(null,saved); }
+    }
+
+    static void shiftRightClick() throws Exception {
+        withShift(() -> {
             Minecraft mc = Minecraft.getMinecraft();
             if (mc.currentScreen == null) projectionMouse(1,0);
             else click(mc,mc.currentScreen.width/2,mc.currentScreen.height/2,1);
-        } finally { keys.set(null,saved); }
+        });
     }
 
     static void projectionMouse(int button, int wheel) throws Exception {

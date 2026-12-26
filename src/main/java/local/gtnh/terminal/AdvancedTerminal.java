@@ -15,7 +15,7 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.2.0",
+@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.2.1",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {
@@ -25,7 +25,8 @@ public class AdvancedTerminal {
     @SidedProxy(clientSide = "local.gtnh.terminal.client.ClientGui", serverSide = "local.gtnh.terminal.AdvancedTerminal$Gui")
     public static Gui gui;
     public static final TerminalItem ITEM = new TerminalItem();
-    static int projectionReach = 32;
+    private static final int DEFAULT_REACH = 64;
+    static int projectionReach = DEFAULT_REACH;
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
@@ -33,7 +34,7 @@ public class AdvancedTerminal {
         net.minecraftforge.common.config.Configuration config =
             new net.minecraftforge.common.config.Configuration(event.getSuggestedConfigurationFile());
         config.load();
-        projectionReach = config.getInt("projectionReach", "projection", 32, 1, 128,
+        projectionReach = config.getInt("projectionReach", "projection", DEFAULT_REACH, 1, 128,
             "Maximum distance in blocks from the player's eyes to the projection anchor. Server authoritative.");
         if (config.hasChanged()) config.save();
         ProjectionPlacement.register();

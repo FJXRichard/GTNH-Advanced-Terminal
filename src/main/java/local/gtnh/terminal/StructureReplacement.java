@@ -246,6 +246,7 @@ public final class StructureReplacement {
             return;
         }
         List<ItemStack> absent = new ArrayList<>();
+        MaterialBill bill = new MaterialBill();
         Map<Change, Integer> changed = new LinkedHashMap<>();
         Map<Failure, Integer> failures = new LinkedHashMap<>();
         for (Map.Entry<ChunkCoordinates, Swap> entry : swaps.entrySet()) {
@@ -253,6 +254,7 @@ public final class StructureReplacement {
             ChunkCoordinates pos = entry.getKey();
             // A missing glass type should not trigger thousands of full ME inventory scans.
             if (absent.stream().anyMatch(swap.replacement::isItemEqual)) {
+                bill.add(swap.replacement);
                 failures.merge(Failure.MATERIALS, 1, Integer::sum);
                 continue;
             }
@@ -261,7 +263,10 @@ public final class StructureReplacement {
                 changed.merge(swap.change, 1, Integer::sum);
                 if (swap.refund != null) absent.removeIf(swap.refund::isItemEqual);
             } else {
-                if (failure == Failure.MATERIALS) absent.add(swap.replacement);
+                if (failure == Failure.MATERIALS) {
+                    absent.add(swap.replacement);
+                    bill.add(swap.replacement);
+                }
                 failures.merge(failure, 1, Integer::sum);
             }
         }
@@ -298,6 +303,8 @@ public final class StructureReplacement {
             else TerminalItem.say(actor, "structureReplaced", count, componentName(change.channel), change.from, change.to);
         });
         failures.forEach((failure, count) -> TerminalItem.say(actor, failure.message, count));
+        // Previously unavailable replacements may have been returned by a later swap.
+        bill.report(actor,me);
     }
 
     private Failure recover(ChunkCoordinates pos, TierLayout.Part old, EntityPlayerMP actor, MeMaterials me) {

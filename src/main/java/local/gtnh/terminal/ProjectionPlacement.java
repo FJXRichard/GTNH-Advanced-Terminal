@@ -181,7 +181,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             || controller != Settings.channel(held, ControllerProfile.CHANNEL)
             || tier != layoutKey(held)
             || !validHit(hitX) || !validHit(hitY) || !validHit(hitZ)
-            || focus < 0 || focus > 8 || facing < 0 || facing > 5 || side < AIR || side > 5) return;
+            || focus < 0 || focus >= ProjectionShape.ANCHOR_COUNT || facing < 0 || facing > 5 || side < AIR || side > 5) return;
         ItemStack model = ControllerProfile.selected(held);
         if (model == null) return;
         Settings settings = new Settings(held);
@@ -261,7 +261,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         if (!creative) {
             Map<ItemStack,Integer> available = inventory.take(model::isItemEqual, true, 1);
             if (available.isEmpty()) {
-                TerminalItem.say(player, "projectMissing", model.getDisplayName());
+                TerminalItem.say(player, "projectMissing", MaterialBill.name(model));
                 return;
             }
             actual = available.keySet().iterator().next().copy();

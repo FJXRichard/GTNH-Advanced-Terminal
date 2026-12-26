@@ -199,6 +199,13 @@ final class MeMaterials implements IItemSource {
         return false;
     }
 
+    // A build can still hold part of a batch until the finally block returns it to ME.
+    int available(ItemStack item) {
+        int held = reserve != null && reserve.isItemEqual(item)
+            && ItemStack.areItemStackTagsEqual(reserve,item) ? reserve.stackSize : 0;
+        return held + extract(item,Integer.MAX_VALUE-held,true);
+    }
+
     int extract(ItemStack stack, int count, boolean simulate) {
         IAEItemStack request = AEApi.instance().storage().createItemStack(stack);
         IAEItemStack output = items.extractItems(request.setStackSize(count), action(simulate), source);

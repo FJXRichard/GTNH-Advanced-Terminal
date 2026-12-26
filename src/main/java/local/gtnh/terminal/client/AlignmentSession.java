@@ -28,7 +28,7 @@ final class AlignmentSession {
     private AlignmentPlan undoPlan;
     private Point first, pending;
     private int pick, request, timeout;
-    private boolean dirty;
+    private boolean dirty, resumeDraft;
     String hint;
     private int validityTicks;
 
@@ -69,6 +69,36 @@ final class AlignmentSession {
         }
     }
 
+    /** A reference survives closing the UI. It never confers placement rights or moves a new projection. */
+    static final class Reference {
+        final World world;
+        final Selection selection;
+        final AlignmentPlan settings;
+
+        Reference(World world, Selection selection, AlignmentPlan plan) {
+            this.world = world;
+            this.selection = selection;
+            settings = new AlignmentPlan(plan);
+        }
+
+        boolean valid() { return usable(world,selection,settings); }
+    }
+
+    private static boolean usable(World world, Selection selection, AlignmentPlan plan) {
+        ProjectionBounds b = plan.reference;
+        return selection != null && selection.valid(world)
+            && world.checkChunksExist(b.min(0),b.min(1),b.min(2),b.max(0),b.max(1),b.max(2));
+    }
+
+    private void remember() {
+        view.remembered = plan != null && usable(mc.theWorld,selected,plan)
+            ? new Reference(mc.theWorld,selected,plan) : null;
+    }
+
+    String rememberedLabel() {
+        return view.remembered == null ? null : view.remembered.selection.label;
+    }
+
     AlignmentSession(WorldProjection view) { this.view = view; }
     boolean editing() { return before != null; }
     boolean picking() { return pick != 0; }
@@ -82,8 +112,18 @@ final class AlignmentSession {
         before = view.snapshot();
         previous = plan;
         prior = selected;
-        if (plan != null) plan = new AlignmentPlan(plan);
         dirty = false;
+        Reference saved = view.remembered;
+        if (saved != null && (saved.world != mc.theWorld || !saved.valid())) {
+            saved = view.remembered = null;
+            hint = tr("alignLost");
+        }
+        if (saved != null && (resumeDraft || plan == null)) {
+            selected = saved.selection;
+            plan = new AlignmentPlan(saved.settings);
+            preview();
+        } else if (plan != null) plan = new AlignmentPlan(plan);
+        resumeDraft = false;
     }
 
     private void done() {
@@ -97,10 +137,27 @@ final class AlignmentSession {
 
     void cancel() {
         if (!editing()) return;
+        if (dirty && plan != null) {
+            remember();
+            resumeDraft = true;
+        }
+        restorePrevious();
+    }
+
+    private void restorePrevious() {
         plan = previous;
         selected = prior;
         view.restore(before);
         done();
+    }
+
+    void forget() {
+        if (editing()) restorePrevious();
+        view.remembered = null;
+        selected = undoSelection = null;
+        plan = undoPlan = null;
+        undo = null;
+        resumeDraft = false;
     }
 
     void apply() {
@@ -109,17 +166,19 @@ final class AlignmentSession {
         undo = before;
         undoPlan = previous;
         undoSelection = prior;
+        remember();
         done();
         view.notice("alignApplied");
     }
 
     void undo() {
-        if (dirty) { cancel(); return; }
+        if (dirty) { restorePrevious(); remember(); return; }
         if (undo == null) return;
         plan = undoPlan;
         selected = undoSelection;
         view.restore(undo);
         undo = null; undoPlan = null; undoSelection = null;
+        remember();
         done();
     }
 
@@ -182,9 +241,10 @@ final class AlignmentSession {
             if (result != null && result.id == request) {
                 if (result.bounds == null || !pending.valid(mc.theWorld)) { fail("alignManual"); return; }
                 String label = new ItemStack(GregTechAPI.sBlockMachines,1,result.model).getDisplayName();
-                selected = new Selection(pending,null,label,result.face,result.model);
-                selected.mirror = result.mirror;
-                if (!selected.valid(mc.theWorld)) { fail("alignLost"); return; }
+                Selection next = new Selection(pending,null,label,result.face,result.model);
+                next.mirror = result.mirror;
+                if (!next.valid(mc.theWorld)) { fail("alignLost"); return; }
+                selected = next;
                 select(new AlignmentPlan(result.bounds,pending.at,result.face));
             } else if (--timeout <= 0) fail("alignManual");
         }
@@ -195,9 +255,8 @@ final class AlignmentSession {
     }
 
     private boolean valid() {
-        ProjectionBounds box = plan.reference;
-        if (selected != null && selected.valid(mc.theWorld)
-            && mc.theWorld.checkChunksExist(box.min(0),box.min(1),box.min(2),box.max(0),box.max(1),box.max(2))) return true;
+        if (usable(mc.theWorld,selected,plan)) return true;
+        if (view.remembered != null && view.remembered.selection == selected) view.remembered = null;
         if (dirty && before != null) view.restore(before);
         if (prior == selected) { prior = null; previous = null; }
         selected = null; plan = null; dirty = false;

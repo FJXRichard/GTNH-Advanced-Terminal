@@ -43,8 +43,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private static final int FOOTER_HEIGHT = 14, FOOTER_BOTTOM = 12;
     private static final int FOOTER_Y = HEIGHT - FOOTER_BOTTOM - FOOTER_HEIGHT;
     private static final int RESULT_ROWS = 9;
-    private static final int OP_Y = 42, MATERIAL_Y = 71, REPEAT_Y = 100;
-    private static final int MODE_Y = 129, SHELL_Y = 158, AE_Y = 187, PROJECT_Y = 246;
+    private static final int OP_Y = 42, MATERIAL_Y = 68, REPEAT_Y = 94;
+    private static final int MODE_Y = 120, SHELL_Y = 146, AE_Y = 172, PROJECT_Y = 246;
+    private static final int BAG = 27, HOTBAR_Y = 200, SLOT_SIZE = 22;
+    private boolean backpack;
     private static final int TOGGLE_HEIGHT = 22;
     private static final int FIRST_RESULT = 40;
     private static final int OTHER = 12, BACK = 13, UP = 14, DOWN = 15, APPLY = 16;
@@ -92,6 +94,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void rebuild() {
+        if (number != null) {
+            number.setFocused(false);
+            number = null;
+        }
         buttonList.clear();
         rows.clear();
         int right = WIDTH - PADDING;
@@ -100,7 +106,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
             profile();
             for (int i = 0; i < 3; i++) {
                 button(Settings.BUILD + i, PRIMARY_X + i*71, OP_Y, 68, TOGGLE_HEIGHT, tr("action" + i));
-                button(Settings.SPEED + i, PRIMARY_X + i*71, MODE_Y, 68, TOGGLE_HEIGHT,
+                if (!backpack) button(Settings.SPEED + i, PRIMARY_X + i*71, MODE_Y, 68, TOGGLE_HEIGHT,
                     tr("mode" + Settings.BuildMode.values()[i]));
             }
             button(OTHER, PADDING, MATERIAL_Y, contentWidth, TOGGLE_HEIGHT, tr("materials"));
@@ -110,8 +116,11 @@ public final class TerminalScreen extends TerminalPanelScreen {
                 button(3, right - 25, REPEAT_Y, 25, TOGGLE_HEIGHT, "+");
                 button(DIMENSIONS, PRIMARY_X + 29, REPEAT_Y, right - PRIMARY_X - 58, TOGGLE_HEIGHT, "").visible = hasDimensions;
             } else button(DIMENSIONS,PRIMARY_X,REPEAT_Y,right-PRIMARY_X,TOGGLE_HEIGHT,tr("roomEdit"));
-            button(4, PRIMARY_X, SHELL_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
-            button(8, PRIMARY_X, AE_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
+            if (!backpack) {
+                button(4, PRIMARY_X, SHELL_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
+                button(8, PRIMARY_X, AE_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
+            }
+            button(BAG,PADDING,HOTBAR_Y,68,TOGGLE_HEIGHT,tr(backpack ? "bagClose" : "bagOpen"));
             button(PROJECT, PADDING, PROJECT_Y, contentWidth, 25, tr("project"));
             return;
         }
@@ -137,7 +146,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
         if (menu == Menu.NUMBER) {
             validNumber = true;
-            number = new GuiTextField(fontRendererObj, 18, 67, WIDTH - 36, 14);
+            number = new NumericField(fontRendererObj, 18, 67, WIDTH - 36, 14,false);
             number.setEnableBackgroundDrawing(false);
             number.setMaxStringLength(8);
             int current = editingAxis == null ? Settings.channel(held(), channel) : room.get(editingAxis);
@@ -226,6 +235,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void open(Menu view) {
+        backpack = false;
         if (view != Menu.NUMBER) editingAxis = null;
         if (view == Menu.ROOM) {
             profile();
@@ -367,6 +377,31 @@ public final class TerminalScreen extends TerminalPanelScreen {
         return true;
     }
 
+    // Read-only views into the player's inventory. These are not container slots and
+    // must never participate in vanilla cursor transfers or NEI's virtual-stack drag.
+    private static int inventoryX(int index) {
+        return PRIMARY_X + Math.round((index%9) * (WIDTH-PADDING-PRIMARY_X-SLOT_SIZE) / 8f);
+    }
+
+    private static int inventoryY(int index) {
+        return index < 9 ? HOTBAR_Y : HOTBAR_Y-76 + (index/9-1)*24;
+    }
+
+    private int inventoryAt(int x, int y) {
+        if (menu != Menu.MAIN || x < PRIMARY_X || y < inventoryY(backpack ? 9 : 0) || y >= HOTBAR_Y+SLOT_SIZE)
+            return -1;
+        for (int i=0; i<(backpack ? 36 : 9); i++) {
+            int dx=x-inventoryX(i), dy=y-inventoryY(i);
+            if (dx>=0 && dx<SLOT_SIZE && dy>=0 && dy<SLOT_SIZE) return i;
+        }
+        return -1;
+    }
+
+    private void toggleBackpack() {
+        backpack = !backpack;
+        rebuild();
+    }
+
     private boolean overHeader(int mouseX, int mouseY) {
         int x = panelCoordinate(mouseX,guiLeft), y = panelCoordinate(mouseY,guiTop);
         return x >= PADDING && x < WIDTH-PADDING && y >= 4 && y < 35;
@@ -398,6 +433,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
             return;
         }
         switch (button.id) {
+            case BAG: toggleBackpack(); break;
             case OTHER: openMaterials(); break;
             case MACHINE: if (menu != Menu.MACHINE) open(Menu.MACHINE); break;
             case ALL: if (menu != Menu.OTHER) open(Menu.OTHER); break;
@@ -472,6 +508,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     @Override
     protected void mouseClicked(int x, int y, int button) {
+        int index = inventoryAt(panelCoordinate(x,guiLeft),panelCoordinate(y,guiTop));
+        if (index >= 0) {
+            if ((button == 0 || button == 2) && mc.thePlayer.inventory.getItemStack() == null) {
+                ItemStack item = mc.thePlayer.inventory.mainInventory[index];
+                if (ControllerProfile.supported(item)) chooseController(item);
+            }
+            return;
+        }
         if (button == 2 && menu == Menu.MAIN && mc.thePlayer.inventory.getItemStack() == null
             && Loader.isModLoaded("NotEnoughItems")
             && TerminalNei.middleClick(this,x,y,overController(x,y),ControllerProfile.selected(held()))) return;
@@ -498,6 +542,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     @Override
     protected void keyTyped(char character, int key) {
+        if (backpack && key == Keyboard.KEY_ESCAPE) { toggleBackpack(); return; }
         if (menu != Menu.MAIN && key == Keyboard.KEY_ESCAPE) {
             back();
             return;
@@ -539,6 +584,13 @@ public final class TerminalScreen extends TerminalPanelScreen {
             }
             int x = panelCoordinate(mx, guiLeft);
             int y = panelCoordinate(my, guiTop);
+            int index = inventoryAt(x,y);
+            if (index >= 0) {
+                ItemStack stack = mc.thePlayer.inventory.mainInventory[index];
+                if (stack != null) hint(mx,my,stack.getDisplayName(),
+                    tr(ControllerProfile.supported(stack) ? "bagSelect" : "bagUnsupported"));
+                return;
+            }
             if (menu == Menu.MAIN && overController(mx, my)) {
                 ItemStack controller = ControllerProfile.selected(held());
                 if (controller == null) hint(mx, my, tr("controllerDrop"), tr("controllerPick"));
@@ -551,6 +603,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     if (room != null) hint(mx,my,tr("roomHint"),tr("roomRoof"));
                     else if (hasDimensions) hint(mx, my, tr("dimensionsHint"), tr("repeatHint"));
                     else hint(mx, my, tr("repeatScope"), tr("repeatHint"));
+                } else if (backpack && y >= MODE_Y && y < HOTBAR_Y) {
+                    return;
+                } else if (x<PRIMARY_X && y>=HOTBAR_Y && y<HOTBAR_Y+TOGGLE_HEIGHT) {
+                    hint(mx,my,tr("bagTip"));
                 } else if (x >= PRIMARY_X && y >= MODE_Y && y < MODE_Y + TOGGLE_HEIGHT && state.operation() == Settings.BUILD) {
                     int i = (x - PRIMARY_X) / 71;
                     hint(mx, my, tr("modeHelp" + Settings.BuildMode.values()[i]), tr("stopHelp"));
@@ -581,6 +637,11 @@ public final class TerminalScreen extends TerminalPanelScreen {
             ItemStack controller = ControllerProfile.selected(held());
             if (controller != null) drawIcon(controller, Math.round((CONTROLLER_X + 4) * panelScale),
                 Math.round((CONTROLLER_Y + 4) * panelScale), nei);
+            for (int i=0; i<(backpack ? 36 : 9); i++) {
+                ItemStack stack = mc.thePlayer.inventory.mainInventory[i];
+                if (stack != null) drawIcon(stack,Math.round((inventoryX(i)+3)*panelScale),
+                    Math.round((inventoryY(i)+3)*panelScale),nei);
+            }
         }
         for (Object entry : buttonList) {
             if (!(entry instanceof TerminalButton)) continue;
@@ -623,18 +684,18 @@ public final class TerminalScreen extends TerminalPanelScreen {
         GL11.glTranslatef(guiLeft, guiTop, 0);
         GL11.glScalef(panelScale, panelScale, 1);
         try {
-            drawPanel();
+            drawPanel(inventoryAt(panelCoordinate(mx,guiLeft),panelCoordinate(my,guiTop)));
         } finally {
             GL11.glPopMatrix();
         }
     }
 
-    private void drawPanel() {
+    private void drawPanel(int hovered) {
         TerminalTheme theme = TerminalTheme.current();
         theme.panel.draw(mc, 0, 0, WIDTH, HEIGHT);
         if (held() == null) return;
         if (menu == Menu.MAIN) {
-            drawHome(theme);
+            drawHome(theme,hovered);
         } else {
             String heading;
             if (menu == Menu.MACHINE || menu == Menu.OTHER) heading = tr("materials");
@@ -674,7 +735,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
         }
     }
 
-    private void drawHome(TerminalTheme theme) {
+    private void drawHome(TerminalTheme theme, int hovered) {
         profile();
         Settings state = new Settings(held());
         ItemStack controller = ControllerProfile.selected(held());
@@ -694,7 +755,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
         String count = copied ? StatCollector.translateToLocalFormatted("terminal.copied",height>0 ? height : length)
             : Integer.toString(state.repeat);
         if (!hasDimensions) centered(count, (PRIMARY_X + WIDTH - PADDING) / 2, REPEAT_Y + 7);
-        if (build) {
+        if (backpack) {
+            line(tr("bagTitle"),PADDING,131);
+            drawRect(PRIMARY_X,196,WIDTH-PADDING,197,theme.divider);
+        } else if (build) {
             line(tr("speed"), PADDING, MODE_Y+7);
             line(tr("shell"), PADDING, SHELL_Y+7);
         } else {
@@ -702,11 +766,19 @@ public final class TerminalScreen extends TerminalPanelScreen {
             line(tr(state.dismantle ? "fluidCaution" : hasTiers && Settings.channel(held(), ControllerProfile.TIER) > 0
                 ? "tierSwapHint" : "swapHint"), PADDING, SHELL_Y+7);
         }
-        line(tr(state.dismantle ? "recoverTo" : "supply"),PADDING,AE_Y+7);
-        drawRect(PADDING,217,WIDTH-PADDING,218,theme.divider);
-        String tip = sync ? tr("syncing") : !build ? tr(state.dismantle ? "howDismantle" : "howReplace")
+        if (!backpack) line(tr(state.dismantle ? "recoverTo" : "supply"),PADDING,AE_Y+7);
+        for (int i=0; i<(backpack ? 36 : 9); i++) {
+            int x=inventoryX(i), y=inventoryY(i);
+            ItemStack stack = mc.thePlayer.inventory.mainInventory[i];
+            theme.field.drawFramed(mc,x,y,SLOT_SIZE,SLOT_SIZE);
+            if (i==hovered) drawRect(x+2,y+2,x+SLOT_SIZE-2,y+SLOT_SIZE-2,0x66ffffff);
+            if (stack != null && controller != null && controller.isItemEqual(stack))
+                drawRect(x+2,y+SLOT_SIZE-2,x+SLOT_SIZE-2,y+SLOT_SIZE,0xff000000 | theme.panel.text);
+        }
+        drawRect(PADDING,226,WIDTH-PADDING,227,theme.divider);
+        String tip = sync ? tr("syncing") : backpack ? tr("bagSelect") : !build ? tr(state.dismantle ? "howDismantle" : "howReplace")
             : !projectable ? tr("controls") : tr("projectTip");
-        centered(trim(tip,WIDTH-2*PADDING), WIDTH/2,228);
+        centered(trim(tip,WIDTH-2*PADDING), WIDTH/2,232);
         for (Object entry : buttonList) {
             if (!(entry instanceof TerminalButton)) continue;
             TerminalButton button = (TerminalButton)entry;

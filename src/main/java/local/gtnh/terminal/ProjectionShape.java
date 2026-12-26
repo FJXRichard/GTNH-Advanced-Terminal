@@ -17,6 +17,9 @@ import net.minecraftforge.common.util.ForgeDirection;
 
 /** Capture GT's native sequence of pieces without a tile, world or hint particles. */
 public final class ProjectionShape {
+    // Keep the existing controller and eight corner IDs stable on the wire.
+    public static final int BELOW_CONTROLLER = 9;
+    public static final int ANCHOR_COUNT = BELOW_CONTROLLER + 1;
     private static final ThreadLocal<ProjectionShape> ACTIVE = new ThreadLocal<>();
     private final MTEEnhancedMultiBlockBase<?> probe;
     private final Set<ChunkCoordinates> cells = new LinkedHashSet<>();
@@ -125,6 +128,7 @@ public final class ProjectionShape {
 
     public ChunkCoordinates anchor(ForgeDirection direction, boolean mirror, int index) {
         if (index == 0) return new ChunkCoordinates(0,0,0);
+        if (index == BELOW_CONTROLLER) return new ChunkCoordinates(0,bounds(direction,mirror).min(1),0);
         int corner = index - 1;
         boolean far = (corner & 2) != 0;
         int[] abc = { ((corner & 1) != 0) ^ far ? right : left,

@@ -12,7 +12,6 @@ abstract class ProjectionPage {
     final Minecraft mc = Minecraft.getMinecraft();
     private GuiTextField input;
     private int inputX;
-    private boolean replace;
     private IntConsumer commit;
 
     ProjectionPage(ProjectionScreen screen, WorldProjection view) {
@@ -40,13 +39,12 @@ abstract class ProjectionPage {
 
     final void edit(int x, int y, int width, int value, IntConsumer submit) {
         inputX = x;
-        input = new GuiTextField(mc.fontRenderer,x+4,y+5,width-8,10);
+        input = new NumericField(mc.fontRenderer,x+4,y+5,width-8,10,false);
         input.setEnableBackgroundDrawing(false);
         input.setMaxStringLength(7);
         input.setText(Integer.toString(value));
         input.setFocused(true);
         input.setSelectionPos(0);
-        replace = true;
         commit = submit;
     }
 
@@ -61,23 +59,20 @@ abstract class ProjectionPage {
     final void submit() {
         if (input == null) return;
         String value = input.getText();
-        input = null;
+        stopEditing();
         if (value.matches("[0-9]{1,7}")) commit.accept(Integer.parseInt(value));
+    }
+
+    final void stopEditing() {
+        if (input != null) input.setFocused(false);
+        input = null;
     }
 
     final boolean key(char c, int key) {
         if (input == null) return false;
-        if (key == Keyboard.KEY_ESCAPE) input = null;
+        if (key == Keyboard.KEY_ESCAPE) stopEditing();
         else if (key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER || key == Keyboard.KEY_TAB) submit();
-        else if (c >= '0' && c <= '9') {
-            if (replace) input.setText(Character.toString(c));
-            else input.writeText(Character.toString(c));
-            replace = false;
-        } else if (key == Keyboard.KEY_BACK || key == Keyboard.KEY_DELETE || key == Keyboard.KEY_LEFT
-                || key == Keyboard.KEY_RIGHT || key == Keyboard.KEY_HOME || key == Keyboard.KEY_END || c == 1) {
-            replace = false;
-            input.textboxKeyTyped(c,key);
-        }
+        else input.textboxKeyTyped(c,key);
         return true;
     }
 }

@@ -1,6 +1,6 @@
 package local.gtnh.terminal.client;
 
-/** Vertical directions are explicit choices. Wheel turns remain horizontal. */
+/** Vertical directions are explicit choices. Keyboard turns remain horizontal. */
 final class FacingPanel extends ProjectionPage {
     FacingPanel(ProjectionScreen screen,WorldProjection view) { super(screen,view); }
     @Override String title() { return tr("chooseFace"); }

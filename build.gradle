@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'local.gtnh.terminal'
-version = '2.2.0'
+version = '2.2.1'
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(8)
@@ -32,6 +32,8 @@ if (providers.gradleProperty('terminalQa').isPresent()) {
     sourceSets.main.java.srcDir('src/qa/java')
     base.archivesName = 'gtnh-advanced-terminal-qa'
     tasks.named('jar') { include 'local/gtnh/terminal/qa/**' }
+} else {
+    tasks.named('jar') { from('LICENSE') { into 'META-INF' } }
 }
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'

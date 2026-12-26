@@ -35,9 +35,9 @@ final class ProjectionSupport {
                 }
             }
         }
-        // The player can walk around a locked preview. Use another of the nine legal anchors
+        // The player can walk around a locked preview. Use another of the legal anchors
         // when the original support is hidden, without changing the visible rotation pivot.
-        for (int i = -1; i <= 8; i++) {
+        for (int i = -1; i < ProjectionShape.ANCHOR_COUNT; i++) {
             if (i == focus) continue;
             int index = i < 0 ? focus : i;
             ChunkCoordinates p = shape.anchor(facing, mirror, index);

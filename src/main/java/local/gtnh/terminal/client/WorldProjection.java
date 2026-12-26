@@ -44,6 +44,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.ForgeDirection;
 
 public final class WorldProjection {
+    private static final int[] PIVOTS = {0, ProjectionShape.BELOW_CONTROLLER, 1, 2, 3, 4, 5, 6, 7, 8};
     private static final WorldProjection INSTANCE = new WorldProjection();
     private static final ForgeDirection[] FACES = {ForgeDirection.NORTH, ForgeDirection.EAST,
         ForgeDirection.SOUTH, ForgeDirection.WEST, ForgeDirection.UP, ForgeDirection.DOWN};
@@ -51,6 +52,7 @@ public final class WorldProjection {
     private final KeyBinding previousLayer = new KeyBinding("terminal.key.previousLayer", Keyboard.KEY_NONE, "terminal.keys");
     private final KeyBinding nextLayer = new KeyBinding("terminal.key.nextLayer", Keyboard.KEY_NONE, "terminal.keys");
     AlignmentSession alignment;
+    AlignmentSession.Reference remembered;
     private volatile ReferenceQuery.Answer response;
     private ProjectionShape shape;
     private ProjectionLayers layers;
@@ -62,7 +64,7 @@ public final class WorldProjection {
     private byte[] occupancy;
     private int scanX, scanY, scanZ, scanTicks;
     private boolean blocked, mirror, locked;
-    private int focus, reach;
+    private int focus, reach, airDistance;
     private ChunkCoordinates anchor;
     private ProjectionSupport support;
     private String obstacle, name;
@@ -91,6 +93,7 @@ public final class WorldProjection {
 
     static boolean begin(ItemStack terminal, int distance) {
         INSTANCE.reach = distance;
+        INSTANCE.airDistance = Math.min(8, distance);
         return INSTANCE.start(terminal);
     }
 
@@ -237,6 +240,9 @@ public final class WorldProjection {
 
     @SubscribeEvent public void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        if (remembered != null && (mc.theWorld != remembered.world || mc.thePlayer == null
+            || !mc.thePlayer.isEntityAlive() || mc.thePlayer.ticksExisted % 10 == 0 && !remembered.valid()))
+            remembered = null;
         if (active()) {
             if (mc.currentScreen == null && resumePanel != null) {
                 ProjectionScreen screen = resumePanel;
@@ -270,37 +276,30 @@ public final class WorldProjection {
 
     @SubscribeEvent public void key(InputEvent.KeyInputEvent event) {
         if (mc.currentScreen != null || !active() || !Keyboard.getEventKeyState() || Keyboard.isRepeatEvent()) return;
-        if (alignment.picking()) return;
         int key = Keyboard.getEventKey();
-        if (key == Keyboard.KEY_TAB && !pending()) {
+        if (key == Keyboard.KEY_TAB && !pending() && !alignment.picking())
             KeyBinding.setKeyBindState(Keyboard.KEY_TAB, false);
-            if (GuiScreen.isShiftKeyDown()) cycle(-1);
-            else nextFocus();
-        } else layerKey(key);
+        shortcut(key, GuiScreen.isShiftKeyDown());
     }
 
-    private void nextFocus() { cycle(1); }
+    void shortcut(int key, boolean reverse) {
+        if (pending() || alignment.picking()) return;
+        if (key == Keyboard.KEY_R) turn(reverse ? -1 : 1);
+        else if (key == Keyboard.KEY_TAB) cycle(reverse ? -1 : 1);
+        else layerKey(key);
+    }
 
     void cycle(int step) {
-        focus = (focus + step + 9) % 9;
+        int index = 0;
+        while (PIVOTS[index] != focus) index++;
+        focus = PIVOTS[Math.floorMod(index + step, PIVOTS.length)];
         anchor = shape.anchor(FACES[rotation], mirror, focus);
         changed();
     }
 
     private void openPanel() {
         if (!locked) {
-            if (!aim()) {
-                // Start a floating preview in empty sky without sending any placement request.
-                Vec3 eye = mc.thePlayer.getPosition(1);
-                Vec3 look = mc.thePlayer.getLook(1);
-                int distance = Math.min(8,Math.max(1,reach-1));
-                x = MathHelper.floor_double(eye.xCoord + distance*look.xCoord);
-                y = MathHelper.clamp_int(MathHelper.floor_double(eye.yCoord + distance*look.yCoord),0,world.getHeight()-1);
-                z = MathHelper.floor_double(eye.zCoord + distance*look.zCoord);
-                focus = 0;
-                anchor = shape.anchor(face(),mirror,focus);
-                floating = true;
-            }
+            aim();
             lock();
         }
         mc.displayGuiScreen(new ProjectionScreen(this));
@@ -384,24 +383,38 @@ public final class WorldProjection {
             FACES[rotation], mirror, focus, x,y,z, support);
     }
 
-    private boolean aim() {
+    private void aim() {
         if (!locked) {
             MovingObjectPosition hit = mc.thePlayer.rayTrace(reach, 1.0f);
-            if (hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) {
+            floating = hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK;
+            if (floating) {
                 support = null;
-                obstacle = null;
-                scanTicks = 0;
-                return false;
+                Vec3 eye = mc.thePlayer.getPosition(1);
+                Vec3 look = mc.thePlayer.getLook(1);
+                airTarget(eye, look, airDistance);
+                // At the reach limit the block centre can round beyond the server's sphere.
+                if (airDistance == reach && eye.squareDistanceTo(x+.5,y+.5,z+.5) > reach * reach)
+                    airTarget(eye, look, reach - .87);
+                x -= anchor.posX;
+                y -= anchor.posY;
+                z -= anchor.posZ;
+                airCheck = AirPlacement.check(world, eye, reach, x, y, z);
+            } else {
+                support = new ProjectionSupport(hit, focus);
+                ForgeDirection normal = ForgeDirection.getOrientation(hit.sideHit);
+                x = hit.blockX + normal.offsetX - anchor.posX;
+                y = hit.blockY + normal.offsetY - anchor.posY;
+                z = hit.blockZ + normal.offsetZ - anchor.posZ;
             }
-            support = new ProjectionSupport(hit, focus);
-            ForgeDirection normal = ForgeDirection.getOrientation(hit.sideHit);
-            x = hit.blockX + normal.offsetX - anchor.posX;
-            y = hit.blockY + normal.offsetY - anchor.posY;
-            z = hit.blockZ + normal.offsetZ - anchor.posZ;
         }
         blocked = !world.blockExists(x,y,z) || !world.isAirBlock(x,y,z) || world.getTileEntity(x,y,z) != null
             || !world.checkNoEntityCollision(AxisAlignedBB.getBoundingBox(x,y,z,x+1,y+1,z+1));
-        return true;
+    }
+
+    private void airTarget(Vec3 eye, Vec3 look, double distance) {
+        x = MathHelper.floor_double(eye.xCoord + distance * look.xCoord);
+        y = MathHelper.clamp_int(MathHelper.floor_double(eye.yCoord + distance * look.yCoord), 0, maxY());
+        z = MathHelper.floor_double(eye.zCoord + distance * look.zCoord);
     }
 
     boolean pending() { return waiting != 0; }
@@ -416,7 +429,8 @@ public final class WorldProjection {
     int coordinate(int axis) { return axis == 0 ? x : axis == 1 ? y : z; }
 
     void confirm(boolean build) {
-        if (pending() || !active() || alignment.editing() || !aim()) return;
+        if (pending() || !active() || alignment.editing()) return;
+        aim();
         if (build && !buildAllowed) { notice("projectMode"); return; }
         if (blocked) return;
         if (locked) checkSupport();
@@ -463,7 +477,13 @@ public final class WorldProjection {
         }
         if (event.dwheel != 0) {
             event.setCanceled(true);
-            if (!pending()) turn(Integer.signum(event.dwheel));
+            if (pending() || locked) return;
+            aim();
+            if (floating) {
+                int step = Integer.signum(event.dwheel) * (GuiScreen.isShiftKeyDown() ? 5 : 1);
+                airDistance = MathHelper.clamp_int(airDistance + step, Math.min(2, reach), reach);
+                aim();
+            }
         } else if (event.buttonstate && event.button >= 0 && event.button <= 2) {
             event.setCanceled(true);
             if (pending()) return;
@@ -477,7 +497,7 @@ public final class WorldProjection {
     String status() {
         if (pending()) return "§e" + tr("placementWaiting");
         if (feedbackTicks > 0) return "§6" + feedback;
-        if (!locked && support == null) return "§e" + tr("projectAim");
+
         if (blocked) return "§c" + tr(!world.blockExists(x,y,z) ? "controllerUnloaded" : "controllerBlocked");
         if (floating) {
             if (airCheck == AirPlacement.TOO_FAR)
@@ -492,7 +512,8 @@ public final class WorldProjection {
 
     @SubscribeEvent public void hud(RenderGameOverlayEvent.Text event) {
         if (mc.currentScreen != null || !active()) return;
-        String at = aim() ? (blocked ? "§c" : "§f") + x + "  " + y + "  " + z : "";
+        aim();
+        String at = (blocked ? "§c" : "§f") + x + "  " + y + "  " + z;
         event.left.add("§6" + name + " §f· " + facingLabel() + "  " + at);
         event.left.add((locked ? "§e" + tr(floating ? "floating" : "pinned") : "§f" + tr("tracking")) + "  §f" + pivotLabel()
             + (mirror ? "  §f" + tr("mirrored") : ""));
@@ -510,6 +531,8 @@ public final class WorldProjection {
         }
         row = message(tr(buildAllowed ? "projectHelp" : "onlyHelp"), right, row);
         row = message("§e" + tr(locked ? "fineTune" : "lockEdit") + "   §f" + tr("focusHelp"), right, row);
+        if (!locked && floating)
+            row = message("§e" + StatCollector.translateToLocalFormatted("terminal.skyRange", airDistance, reach),right,row);
         if (!layers.full()) row = message("§f" + layers.hud(coordinate(layers.axis())),right,row);
         if (sampled) row = message(tr("projectSample"), right, row);
         if (!ready() || obstacle != null || feedbackTicks > 0) message(status(), right, row);
@@ -546,7 +569,8 @@ public final class WorldProjection {
     }
 
     @SubscribeEvent public void render(RenderWorldLastEvent event) {
-        if (!active() || !aim()) return;
+        if (!active()) return;
+        aim();
         scan();
         Entity eye = mc.renderViewEntity;
         float t = event.partialTicks;

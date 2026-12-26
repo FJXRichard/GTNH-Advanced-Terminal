@@ -41,7 +41,7 @@ public final class ControllerProfile {
         return supported(controller) ? controller : null;
     }
 
-    private static boolean supported(ItemStack model) {
+    public static boolean supported(ItemStack model) {
         return machine(model) != null || Cleanroom.matches(model);
     }
 

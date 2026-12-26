@@ -106,12 +106,16 @@ final class CleanroomCases {
             projectionMouse(1,0);
             require(mc.currentScreen!=null && !button(mc.currentScreen,10).enabled,"room panel respects GT facing");
             ProjectionShape s=ProjectionShape.read(held);
-            ChunkCoordinates a=s.anchor(ForgeDirection.EAST,false,1);
+            ChunkCoordinates a=s.anchor(ForgeDirection.EAST,false,ProjectionShape.BELOW_CONTROLLER);
+            require(a.posX==0 && a.posZ==0 && a.posY==-5,"under roof centre, not a corner");
             x=px-a.posX; y=220-a.posY; z=pz-a.posZ;
             pose(x,y,z);
             bounds=s.bounds(ForgeDirection.EAST,false).offset(x,y,z);
             require(bounds.size(0)==8 && bounds.size(1)==6 && bounds.size(2)==5
                 && bounds.min(1)==220 && bounds.max(1)==y,"rotated outer dimensions");
+            require(((String)call(mc.currentScreen,"positionTip",1)).contains("220")
+                && ((String)call(mc.currentScreen,"positionTip",1)).contains("225"),"full Y span");
+            log("PASS under-controller anchor lifts roof to Y225, bottom Y220 with axis tooltip");
             require(s.preview(ForgeDirection.EAST,false,1,0,0).count==39
                 && s.preview(ForgeDirection.EAST,false,1,-1,-1).count==22,"roof and wall slices");
             phase=5;

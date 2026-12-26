@@ -15,6 +15,7 @@ final class AlignmentPanel extends ProjectionPage {
     @Override String title() { return session.label(); }
 
     @Override void build() {
+        add(63,81,6,36,tr("alignForget"));
         add(34,7,28,42,tr("alignMachine"));
         add(35,53,28,42,tr("alignBlock"));
         add(36,99,28,42,tr("alignBox"));
@@ -33,6 +34,7 @@ final class AlignmentPanel extends ProjectionPage {
 
     @Override void update() {
         AlignmentPlan p = session.plan;
+        button(63).visible = p != null;
         for (int i=37;i<=53;i++) {
             button(i).enabled = p != null;
             button(i).selected = false;
@@ -62,6 +64,7 @@ final class AlignmentPanel extends ProjectionPage {
         if (id >= 34 && id <= 36) { session.choose(id-33); return; }
         if (id == 54) { session.undo(); screen.show(null); return; }
         if (id == 55) { back(); return; }
+        if (id == 63) { session.forget(); screen.show(null); return; }
         if (p == null) return;
         if (id >= 37 && id <= 42) p.side = id-37;
         else if (id == 43 || id == 44)
@@ -125,6 +128,7 @@ final class AlignmentPanel extends ProjectionPage {
         if (x < 7 || x >= 141) return null;
         if (y >= 28 && y < 46) return tr(x < 52 ? "alignMachineTip" : x < 98 ? "alignBlockTip" : "alignBoxTip");
         if (session.plan == null) return null;
+        if (y>=6 && y<24 && x>=81 && x<117) return tr("alignForgetTip");
         if (y >= 99 && y < 117) return tr("alignRuleTip");
         if (y >= 119 && y < 157) return tr(x < 84 ? "alignGapTip" : "alignSnapTip");
         if (y >= 185 && y < 203) return tr(x < 74 ? "alignApplyTip" : "alignUndoTip");

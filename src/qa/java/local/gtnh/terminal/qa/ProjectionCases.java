@@ -52,9 +52,37 @@ final class ProjectionCases {
         throw new AssertionError("Missing keyboard handler");
     }
 
+    // 2.9.3 emits both a hardware key press and a character event. Use the actual LWJGL3ify
+    // buffer and GuiScreen dispatch, without sending input to the user's desktop.
+    static void press(int code, char c, boolean text) throws Exception {
+        Class<?> keyboard=Class.forName("org.lwjglx.input.Keyboard");
+        Class<?> event=Class.forName("org.lwjglx.input.Keyboard$KeyEvent");
+        Class<?> state=Class.forName("org.lwjglx.input.Keyboard$KeyState");
+        Object press=event.getConstructor(int.class,int.class,int.class,state,long.class)
+            .newInstance(code,code,(int)c,state.getField("PRESS").get(null),System.nanoTime());
+        keyboard.getMethod("addRawKeyEvent",event).invoke(null,press);
+        if (text) {
+            Class<?> input=Class.forName("me.eigenraven.lwjgl3ify.api.InputEvents");
+            Class<?> t=Class.forName(input.getName()+"$TextEvent");
+            input.getMethod("injectTextEvent",t).invoke(null,t.getConstructor(String.class).newInstance(String.valueOf(c)));
+            keyboard.getMethod("addCharEvent",int.class,int.class).invoke(null,0,(int)c);
+        }
+        for (int i=0;i<(text?2:1);i++) {
+            require(Keyboard.next(),"LWJGL key queue");
+            GuiScreen screen=Minecraft.getMinecraft().currentScreen;
+            if (screen!=null) screen.handleKeyboardInput();
+            else call(view(),"key",new cpw.mods.fml.common.gameevent.InputEvent.KeyInputEvent());
+        }
+    }
+
+    static void typeNumber(int value) throws Exception {
+        for (char c:Integer.toString(value).toCharArray())
+            press(c=='-' ? Keyboard.KEY_MINUS : c=='0'?Keyboard.KEY_0:Keyboard.KEY_1+c-'1',c,true);
+    }
+
     static void number(Minecraft mc, int x, int y, int value) throws Exception {
         click(mc,x,y,0);
-        for (char digit : Integer.toString(value).toCharArray()) key(mc.currentScreen,digit,digit == '0' ? Keyboard.KEY_0 : Keyboard.KEY_1 + digit - '1');
+        typeNumber(value);
         Field editor = field(mc.currentScreen,"page").getClass().getSuperclass().getDeclaredField("input");
         editor.setAccessible(true);
         net.minecraft.client.gui.GuiTextField input = (net.minecraft.client.gui.GuiTextField)editor.get(field(mc.currentScreen,"page"));
@@ -195,8 +223,11 @@ final class ProjectionCases {
             clickButton(mc,29);
             int start = (int)call(layers,"first");
             checkRange(start,start);
-            require(!(boolean)call(screen,"scroll",5,5,1) && rot!=(int)field(view,"rotation"),"wheel outside rotates only");
-            call(screen,"scroll",5,5,-1);
+            require(!(boolean)call(screen,"scroll",5,5,1) && rot==(int)field(view,"rotation"),"wheel outside stays neutral");
+            press(Keyboard.KEY_R,'r',false);
+            require(((rot+1)&3)==(int)field(view,"rotation"),"R turns the sliced preview");
+            withShift(() -> press(Keyboard.KEY_R,'R',false));
+            require(rot==(int)field(view,"rotation"),"Shift R reverses");
             click(mc,5,5,2);
             click(mc,5,5,2);
             checkRange(start,start);

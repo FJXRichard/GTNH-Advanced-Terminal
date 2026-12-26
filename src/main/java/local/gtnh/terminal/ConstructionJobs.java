@@ -146,7 +146,7 @@ public final class ConstructionJobs {
                 IItemSource inventory = TerminalItem.materials(actor, me);
                 if (me != null && !precise) me.beginBatch();
                 if (ShellPlan.use(target,settings)) {
-                    ShellPlan plan = new ShellPlan(actor, tile, settings);
+                    ShellPlan plan = new ShellPlan(actor, tile, settings, me);
                     plan.scan(target, trigger);
                     int count = plan.build(inventory, fast ? 384 : 128, total, true);
                     if (count > 0) {
@@ -176,7 +176,8 @@ public final class ConstructionJobs {
                 }
                 total += Math.max(0, placed);
                 FluidConstruction fluids = new FluidConstruction(actor,me);
-                boolean solid = ConstructionStatus.scan(target,tile,trigger,actor,settings.shellOnly,fluids);
+                MaterialBill bill = new MaterialBill();
+                boolean solid = ConstructionStatus.scan(target,tile,trigger,actor,settings.shellOnly,fluids,bill);
                 if (solid) {
                     boolean done = fluids.fill(budget - Math.max(0,placed),deadline);
                     total += fluids.placed;
@@ -193,6 +194,7 @@ public final class ConstructionJobs {
                 }
                 if (precise && total > 0) TerminalItem.say(actor, "nativePlaced", total);
                 else TerminalItem.say(actor, "buildPending", total);
+                if (!solid) bill.report(actor,me);
                 return false;
             } catch (RuntimeException failure) {
                 failed(failure);

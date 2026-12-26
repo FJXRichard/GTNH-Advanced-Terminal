@@ -30,16 +30,18 @@ final class ShellPlan {
     private final TileEntity controller;
     private final World world;
     private final Settings settings;
+    private final MeMaterials me;
     private final List<Cell> cells = new ArrayList<>();
     private int blocked, manual, unloaded;
     private boolean furnace, room;
     private int height;
 
-    ShellPlan(EntityPlayerMP actor, TileEntity controller, Settings settings) {
+    ShellPlan(EntityPlayerMP actor, TileEntity controller, Settings settings, MeMaterials me) {
         this.actor = actor;
         this.controller = controller;
         this.world = controller.getWorldObj();
         this.settings = settings;
+        this.me = me;
     }
     static boolean supports(IConstructable target) {
         return target.getClass() == MTEElectricBlastFurnace.class || target.getClass() == MTEDistillationTower.class
@@ -113,38 +115,34 @@ final class ShellPlan {
     }
     private Block casing() { return furnace ? GregTechAPI.sBlockCasings1 : GregTechAPI.sBlockCasings4; }
     private int casingMeta() { return furnace ? 11 : 1; }
-    void report(MeMaterials me) {
+    void report() {
         if (room) {
-            bill(Cleanroom.block(false),Cleanroom.CASING,me);
-            bill(Cleanroom.block(true),Cleanroom.FILTER,me);
+            bill(Cleanroom.block(false),Cleanroom.CASING);
+            bill(Cleanroom.block(true),Cleanroom.FILTER);
             TerminalItem.say(actor,"roomHatches");
             feedback();
             return;
         }
-        if (furnace) bill(GregTechAPI.sBlockCasings5, BlockCasings5.getMetaFromCoilHeat(settings.material()), me);
-        bill(casing(), casingMeta(), me);
+        if (furnace) bill(GregTechAPI.sBlockCasings5, BlockCasings5.getMetaFromCoilHeat(settings.material()));
+        bill(casing(), casingMeta());
         if (!settings.shellOnly) TerminalItem.say(actor,"hatchEstimate");
         feedback();
     }
-    private void bill(Block block, int meta, MeMaterials me) {
+    private void bill(Block block, int meta) {
         ItemStack example = new ItemStack(block,1,meta);
-        int needed = 0, have = 0;
+        int needed = 0;
         for (Cell cell : cells) if (cell.block == block && cell.meta == meta) needed++;
-        if (me != null) have = me.extract(example, Integer.MAX_VALUE, true);
-        for (int slot = 0; slot < actor.inventory.getSizeInventory(); slot++) {
-            ItemStack stack = actor.inventory.getStackInSlot(slot);
-            if (stack != null && stack.isItemEqual(example) && ItemStack.areItemStackTagsEqual(stack, example))
-                have = (int)Math.min(Integer.MAX_VALUE, (long)have + stack.stackSize);
-        }
-        TerminalItem.say(actor, me == null ? "bill" : "aeBill", example.func_151000_E(), needed, have, Math.max(0, needed-have));
+        int have = MaterialBill.available(actor,me,example);
+        TerminalItem.say(actor, me == null ? "bill" : "aeBill", MaterialBill.name(example), needed, have, Math.max(0,needed-have));
     }
     void build(IItemSource inventory, int budget) {
         build(inventory,budget,0,false);
     }
     int build(IItemSource inventory, int budget, long previous, boolean batch) {
         int placed = 0;
+        MaterialBill bill = new MaterialBill();
         for (Cell cell : cells) {
-            if (placed >= budget) break;
+            if (batch && placed >= budget) break;
             if (room && (!world.blockExists(cell.x,cell.y,cell.z)
                 || !world.isAirBlock(cell.x,cell.y,cell.z) || world.getTileEntity(cell.x,cell.y,cell.z) != null)) {
                 blocked++;
@@ -155,11 +153,17 @@ final class ShellPlan {
                 blocked++;
                 continue;
             }
+            // Precise mode stops after one budget. Include all untouched cells in the bill.
+            if (placed >= budget) {
+                if (!actor.capabilities.isCreativeMode) bill.add(example);
+                continue;
+            }
             IItemSource source = actor.capabilities.isCreativeMode
                 ? (filter, simulate, count) -> filter.test(example) ? Collections.singletonMap(example,1) : Collections.emptyMap()
                 : inventory;
             if (StructureUtility.survivalPlaceBlock(cell.block,cell.meta,world,cell.x,cell.y,cell.z,source,actor,null)
                     == PlaceResult.ACCEPT && world.getBlock(cell.x,cell.y,cell.z) == cell.block) placed++;
+            else if (!actor.capabilities.isCreativeMode) bill.add(example);
         }
         if (batch && placed == budget && cells.size() > placed) return placed;
         if (placed == cells.size() && blocked == 0 && unloaded == 0) {
@@ -167,6 +171,7 @@ final class ShellPlan {
         } else {
             TerminalItem.say(actor, "shellPlaced", previous+placed, cells.size() - placed);
             feedback();
+            bill.report(actor,me);
         }
         return 0;
     }

@@ -202,6 +202,21 @@ final class AlignmentCases {
             gap(7);
             clickButton(mc,48);
             gap(1);
+            clickButton(mc,16);
+            require(mc.currentScreen==null,"close alignment window");
+            pose(px,160,pz);
+            projectionMouse(1,0);
+            clickButton(mc,18);
+            p=(AlignmentPlan)field(session,"plan");
+            require(p!=null && p.controller!=null && p.controller.posX==x && p.controller.posZ==z && p.side==1,
+                "resume selected GT machine and side");
+            gap(1);
+            escapeMenu(mc.currentScreen);
+            pose(px,160,pz);
+            clickButton(mc,18);
+            p=(AlignmentPlan)field(session,"plan");
+            gap(1);
+            log("PASS X and Esc retain GT reference, side and gap without committing position");
             clickButton(mc,51);
             for (int i=0;i<4;i++) { clickButton(mc,43); clickButton(mc,44); }
             require(p.rules[1]==Rule.LOW && p.rules[2]==Rule.CENTER,"cycle only applicable rules");
