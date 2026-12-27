@@ -24,10 +24,8 @@ final class ConstructionStatus {
         AutoPlaceEnvironment environment = AutoPlaceEnvironment.fromLegacy(
             (filter, simulate, count) -> Collections.emptyMap(), actor, message -> {});
         boolean[] pending = {false};
-        boolean[] blocked = {false};
+        ObstructionReport.Scan blocked = new ObstructionReport.Scan();
         StructureTraversal.Result result = StructureTraversal.scan(target, world, trigger, (machine, element, chosen, x, y, z) -> {
-            // Creative completion only needs the first mismatch. A bill needs the entire structure.
-            if (pending[0] && bill == null) return;
             if (x == controller.xCoord && y == controller.yCoord && z == controller.zCoord) return;
             if (!world.blockExists(x,y,z)) {
                 pending[0] = true;
@@ -37,7 +35,10 @@ final class ConstructionStatus {
             if (fluids != null) {
                 net.minecraftforge.fluids.Fluid fluid = FluidElements.fluid(element);
                 if (fluid != null) {
-                    if (!fluids.inspect(fluid,x,y,z)) pending[0] = true;
+                    if (!fluids.inspect(fluid,x,y,z)) {
+                        pending[0] = true;
+                        if (!world.isAirBlock(x,y,z)) blocked.add(x,y,z);
+                    }
                     return;
                 }
             }
@@ -45,11 +46,11 @@ final class ConstructionStatus {
             if (element == StructureUtility.isAir()) {
                 if (!air) {
                     pending[0] = true;
-                    if (!blocked[0]) TerminalItem.say(actor,"blockedAt",x,y,z);
-                    blocked[0] = true;
+                    blocked.add(x,y,z);
                 }
                 return;
             }
+            if (!air && InstalledHatches.accepted(machine,element,world.getTileEntity(x,y,z))) return;
             BlocksToPlace choices = element.getBlocksToPlace(machine,world,x,y,z,chosen,environment);
             if (choices == null || (!air && element.couldBeValid(machine,world,x,y,z,chosen))) return;
             Iterable<ItemStack> stacks = choices.getStacks();
@@ -67,11 +68,9 @@ final class ConstructionStatus {
             }
             if (!required) return;
             pending[0] = true;
-            if (occupied && !blocked[0]) {
-                TerminalItem.say(actor,"blockedAt",x,y,z);
-                blocked[0] = true;
-            }
+            if (occupied) blocked.add(x,y,z);
         });
+        blocked.report(actor);
         if (bill != null && result != StructureTraversal.Result.COMPLETE) bill.incomplete();
         return result == StructureTraversal.Result.COMPLETE && !pending[0];
     }

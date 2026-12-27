@@ -44,7 +44,7 @@ public final class StructureReplacement {
     private final TileEntity controller;
     private final Map<ChunkCoordinates, TierLayout.Part> retire = new LinkedHashMap<>();
     private Change layoutChange;
-    private int obstructed;
+    private final ObstructionReport.Scan obstructed = new ObstructionReport.Scan();
     private final AutoPlaceEnvironment environment;
     private final Map<String, Map<Item, Map<Integer, Integer>>> variants = new LinkedHashMap<>();
     private final Map<ChunkCoordinates, Swap> swaps = new LinkedHashMap<>();
@@ -130,7 +130,8 @@ public final class StructureReplacement {
                     retire.put(pos,entry.getValue());
             }
             for (ChunkCoordinates pos : desired.occupiedAir) {
-                if (!desired.cells.containsKey(pos) && !retire.containsKey(pos)) obstructed++;
+                if (!desired.cells.containsKey(pos) && !retire.containsKey(pos))
+                    obstructed.add(pos.posX,pos.posY,pos.posZ);
             }
         }
         List<TierLayout> candidates = new ArrayList<>();
@@ -162,7 +163,7 @@ public final class StructureReplacement {
                     new Change(ControllerProfile.TIER,previous.tier,desired.tier)));
                 break;
             }
-            if (reshape && !swaps.containsKey(pos)) obstructed++;
+            if (reshape && !swaps.containsKey(pos)) obstructed.add(x,y,z);
         }
         return StructureTraversal.Result.COMPLETE;
     }
@@ -241,8 +242,9 @@ public final class StructureReplacement {
     }
 
     private void execute(EntityPlayerMP actor, MeMaterials me) {
-        if (obstructed > 0) {
-            TerminalItem.say(actor, "tierObstructed", obstructed);
+        obstructed.report(actor);
+        if (obstructed.count() > 0) {
+            TerminalItem.say(actor, "tierObstructed", obstructed.count());
             return;
         }
         List<ItemStack> absent = new ArrayList<>();

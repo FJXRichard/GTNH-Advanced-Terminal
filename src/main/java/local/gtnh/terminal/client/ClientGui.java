@@ -11,7 +11,12 @@ public final class ClientGui extends AdvancedTerminal.Gui {
     public void init() {
         TerminalTheme.register();
         WorldProjection.register();
+        ObstructionOverlay.register();
         if (Loader.isModLoaded("NotEnoughItems")) TerminalNei.register();
+    }
+    @Override
+    public void obstructionResult(local.gtnh.terminal.ObstructionReport result) {
+        ObstructionOverlay.receive(result);
     }
     @Override
     public void referenceResult(local.gtnh.terminal.ReferenceQuery.Answer result) {

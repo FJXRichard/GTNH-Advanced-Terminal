@@ -120,6 +120,7 @@ public class TerminalValidation {
     private boolean projectionDone;
     private CleanroomCases cleanroom;
     private AirCases air;
+    private ObstructionCases obstructions;
     private final VetoController projectionVeto = new VetoController();
     private volatile boolean verifiedVeto;
     private boolean sentVeto;
@@ -148,6 +149,15 @@ public class TerminalValidation {
     public void client(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 62) {
+            try {
+                if (obstructions.client(mc)) {
+                    write("PASS obstruction checks");
+                    stage = 10;
+                }
+            } catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+            return;
+        }
         if (stage == 61) {
             try { air.client(mc); }
             catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
@@ -1022,6 +1032,7 @@ public class TerminalValidation {
     @SubscribeEvent
     public void render(TickEvent.RenderTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
+        if (stage == 62 && event.phase == TickEvent.Phase.END) obstructions.capture(mc,directory);
         if (stage == 46 && event.phase == TickEvent.Phase.END) alignment.capture();
         if (stage == 60 && event.phase == TickEvent.Phase.END) cleanroom.capture(mc,directory);
         if (stage == 61 && event.phase == TickEvent.Phase.END) air.capture(mc,directory);
@@ -1088,6 +1099,11 @@ public class TerminalValidation {
             catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
         }
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof EntityPlayerMP)) return;
+        if (stage == 62) {
+            try { obstructions.server((EntityPlayerMP)e.player); }
+            catch (Throwable failure) { stage=-1; failure.printStackTrace(); write("FAIL "+failure); }
+            return;
+        }
         if (legacyGui) {
             if (stage == 31 && testSave != null
                 && testSave.getFileName().toString().equals(e.player.worldObj.getWorldInfo().getWorldName())) {
@@ -1208,6 +1224,11 @@ public class TerminalValidation {
         ticks = 0;
         try {
             require(ownsSave(p.worldObj.getSaveHandler().getWorldDirectory().toPath()), "active QA save ownership");
+            if (stage == 1 && Boolean.getBoolean("terminal.validation.obstructions")) {
+                obstructions = new ObstructionCases(p);
+                stage = 62;
+                return;
+            }
             if (stage == 1 && !projectionDone) {
                 p.worldObj.setWorldTime(6000);
                 projectionX = (int)Math.floor(p.posX);

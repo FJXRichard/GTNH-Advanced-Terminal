@@ -32,7 +32,8 @@ final class ShellPlan {
     private final Settings settings;
     private final MeMaterials me;
     private final List<Cell> cells = new ArrayList<>();
-    private int blocked, manual, unloaded;
+    private final ObstructionReport.Scan blocked = new ObstructionReport.Scan();
+    private int preserved, denied, manual, unloaded;
     private boolean furnace, room;
     private int height;
 
@@ -60,7 +61,7 @@ final class ShellPlan {
                 if (world.getBlock(x,y,z) == block && world.getBlockMetadata(x,y,z) == meta) return;
                 if (TerminalItem.isHatchAt(world.getTileEntity(x,y,z))) return;
                 // Never replace a door, glass, an existing machine or anything in the interior.
-                if (!world.isAirBlock(x,y,z) || world.getTileEntity(x,y,z) != null) { blocked++; return; }
+                if (!world.isAirBlock(x,y,z) || world.getTileEntity(x,y,z) != null) { preserved++; return; }
                 cells.add(new Cell(x,y,z,block,meta));
             });
             return;
@@ -90,7 +91,7 @@ final class ShellPlan {
             boolean coilLayer = furnace && (b == -1 || b == -2);
             boolean mustBeAir = center && (coilLayer || (!furnace && b < 0 && -b < height - 1));
             if (mustBeAir) {
-                if (!w.isAirBlock(x,y,z)) blocked++;
+                if (!w.isAirBlock(x,y,z)) blocked.add(x,y,z);
                 return true;
             }
             TileEntity tile = w.getTileEntity(x,y,z);
@@ -98,7 +99,7 @@ final class ShellPlan {
             if (furnace && center && b == -3) {
                 if (tile instanceof IGregTechTileEntity && ((IGregTechTileEntity) tile).getMetaTileEntity()
                         instanceof gregtech.api.metatileentity.implementations.MTEHatchMuffler) return true;
-                if (w.isAirBlock(x,y,z)) manual++; else blocked++;
+                if (w.isAirBlock(x,y,z)) manual++; else blocked.add(x,y,z);
                 return true;
             }
             if (!coilLayer && hatch) return true;
@@ -108,7 +109,7 @@ final class ShellPlan {
             if (coilLayer && existing instanceof IHeatingCoil
                 && ((IHeatingCoil) existing).getCoilHeat(w.getBlockMetadata(x,y,z)) == settings.material()) return true;
             if (existing == block && w.getBlockMetadata(x,y,z) == meta) return true;
-            if (tile != null || !StructureLibAPI.isBlockTriviallyReplaceable(w,x,y,z,actor)) blocked++;
+            if (tile != null || !StructureLibAPI.isBlockTriviallyReplaceable(w,x,y,z,actor)) blocked.add(x,y,z);
             else cells.add(new Cell(x,y,z,block,meta));
             return true;
         });
@@ -145,12 +146,12 @@ final class ShellPlan {
             if (batch && placed >= budget) break;
             if (room && (!world.blockExists(cell.x,cell.y,cell.z)
                 || !world.isAirBlock(cell.x,cell.y,cell.z) || world.getTileEntity(cell.x,cell.y,cell.z) != null)) {
-                blocked++;
+                preserved++;
                 continue;
             }
             ItemStack example = new ItemStack(cell.block,1,cell.meta);
             if (!world.canMineBlock(actor,cell.x,cell.y,cell.z) || !actor.canPlayerEdit(cell.x,cell.y,cell.z,1,example)) {
-                blocked++;
+                denied++;
                 continue;
             }
             // Precise mode stops after one budget. Include all untouched cells in the bill.
@@ -166,7 +167,8 @@ final class ShellPlan {
             else if (!actor.capabilities.isCreativeMode) bill.add(example);
         }
         if (batch && placed == budget && cells.size() > placed) return placed;
-        if (placed == cells.size() && blocked == 0 && unloaded == 0) {
+        if (placed == cells.size() && blocked.count() == 0 && preserved == 0 && denied == 0 && unloaded == 0) {
+            blocked.report(actor);
             TerminalItem.say(actor, room ? "roomDone" : manual == 0 ? "constructionDone" : "shellNeedsMuffler", previous+placed);
         } else {
             TerminalItem.say(actor, "shellPlaced", previous+placed, cells.size() - placed);
@@ -177,7 +179,9 @@ final class ShellPlan {
     }
     private void feedback() {
         if (manual != 0) TerminalItem.say(actor,"muffler");
-        if (blocked != 0) TerminalItem.say(actor,"blocked",blocked);
+        blocked.report(actor);
+        if (preserved != 0) TerminalItem.say(actor,"roomPreserved",preserved);
+        if (denied != 0) TerminalItem.say(actor,"shellDenied",denied);
         if (unloaded != 0) TerminalItem.say(actor,"unloaded",unloaded);
     }
     private static final class Cell {

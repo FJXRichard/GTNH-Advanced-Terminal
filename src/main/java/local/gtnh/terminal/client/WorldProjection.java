@@ -109,6 +109,7 @@ public final class WorldProjection {
             return false;
         }
         clear();
+        ObstructionOverlay.clear();
         Settings settings = new Settings(terminal);
         buildAllowed = !settings.replaceBlocks && !settings.dismantle;
         focus = 0;
@@ -572,26 +573,8 @@ public final class WorldProjection {
         if (!active()) return;
         aim();
         scan();
-        Entity eye = mc.renderViewEntity;
-        float t = event.partialTicks;
-        GL11.glPushMatrix();
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT
-            | GL11.GL_CURRENT_BIT | GL11.GL_TEXTURE_BIT | GL11.GL_LINE_BIT);
+        beginWorld(event,x,y,z);
         try {
-            GL11.glTranslated(x - eye.lastTickPosX - (eye.posX - eye.lastTickPosX) * t,
-                y - eye.lastTickPosY - (eye.posY - eye.lastTickPosY) * t,
-                z - eye.lastTickPosZ - (eye.posZ - eye.lastTickPosZ) * t);
-            net.minecraft.client.renderer.OpenGlHelper.setActiveTexture(net.minecraft.client.renderer.OpenGlHelper.lightmapTexUnit);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            net.minecraft.client.renderer.OpenGlHelper.setActiveTexture(net.minecraft.client.renderer.OpenGlHelper.defaultTexUnit);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            GL11.glDisable(GL11.GL_LIGHTING);
-            GL11.glDisable(GL11.GL_FOG);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GL11.glDepthMask(false);
             Tessellator mesh = Tessellator.instance;
             mesh.startDrawingQuads();
             int count = 0;
@@ -655,12 +638,38 @@ public final class WorldProjection {
                 mesh.draw();
             }
         } finally {
-            GL11.glPopAttrib();
-            GL11.glPopMatrix();
+            endWorld();
         }
     }
 
-    private static void outline(Tessellator m, double x, double y, double z) {
+    static void beginWorld(RenderWorldLastEvent event, int x, int y, int z) {
+        Entity eye = Minecraft.getMinecraft().renderViewEntity;
+        float t = event.partialTicks;
+        GL11.glPushMatrix();
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT
+            | GL11.GL_CURRENT_BIT | GL11.GL_TEXTURE_BIT | GL11.GL_LINE_BIT);
+        GL11.glTranslated(x - eye.lastTickPosX - (eye.posX - eye.lastTickPosX) * t,
+            y - eye.lastTickPosY - (eye.posY - eye.lastTickPosY) * t,
+            z - eye.lastTickPosZ - (eye.posZ - eye.lastTickPosZ) * t);
+        net.minecraft.client.renderer.OpenGlHelper.setActiveTexture(net.minecraft.client.renderer.OpenGlHelper.lightmapTexUnit);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        net.minecraft.client.renderer.OpenGlHelper.setActiveTexture(net.minecraft.client.renderer.OpenGlHelper.defaultTexUnit);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_FOG);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDepthMask(false);
+    }
+
+    static void endWorld() {
+        GL11.glPopAttrib();
+        GL11.glPopMatrix();
+    }
+
+    static void outline(Tessellator m, double x, double y, double z) {
         for (int i = 0; i < 4; i++) {
             double a = i % 2, b = i / 2;
             m.addVertex(x,y+a,z+b); m.addVertex(x+1,y+a,z+b);
@@ -669,7 +678,7 @@ public final class WorldProjection {
         }
     }
 
-    private static void box(Tessellator m, double x, double y, double z, double a, double b, double c) {
+    static void box(Tessellator m, double x, double y, double z, double a, double b, double c) {
         for (int i = 0; i < 2; i++) {
             double u = i == 0 ? x : a, v = i == 0 ? y : b, w = i == 0 ? z : c;
             m.addVertex(u,y,z); m.addVertex(u,b,z); m.addVertex(u,b,c); m.addVertex(u,y,c);

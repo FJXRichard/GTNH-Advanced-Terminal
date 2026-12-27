@@ -50,6 +50,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         network.registerMessage(Receipt.class, Receipt.class, 1, Side.CLIENT);
         network.registerMessage(ReferenceQuery.class, ReferenceQuery.class, 2, Side.SERVER);
         network.registerMessage(ReferenceQuery.Answer.class, ReferenceQuery.Answer.class, 3, Side.CLIENT);
+        network.registerMessage(ObstructionReport.class, ObstructionReport.class, 4, Side.CLIENT);
         FMLCommonHandler.instance().bus().register(new ProjectionPlacement());
     }
 

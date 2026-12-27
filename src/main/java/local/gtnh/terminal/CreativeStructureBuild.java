@@ -41,9 +41,9 @@ final class CreativeStructureBuild {
             MTEEnhancedMultiBlockBase<?> machine = (MTEEnhancedMultiBlockBase<?>) target;
             machine.checkStructure(true, machine.getBaseMetaTileEntity());
         }
+        boolean complete = ConstructionStatus.complete(target, controller, trigger, actor, shellOnly);
         TerminalItem.say(actor, placed == 0 ? "creativeUnchanged"
-            : ConstructionStatus.complete(target, controller, trigger, actor, shellOnly)
-                ? "constructionDone" : "creativePlaced", placed);
+            : complete ? "constructionDone" : "creativePlaced", placed);
         return true;
     }
 
