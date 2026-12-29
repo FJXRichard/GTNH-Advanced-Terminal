@@ -24,6 +24,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.BlockEvent;
 import net.minecraftforge.fluids.Fluid;
 import com.gtnewhorizon.structurelib.ConfigurationHandler;
+import com.gtnewhorizon.structurelib.StructureLibAPI;
 import com.gtnewhorizon.structurelib.alignment.constructable.ConstructableUtility;
 import com.gtnewhorizon.structurelib.alignment.constructable.IConstructable;
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -1224,6 +1225,12 @@ public class TerminalValidation {
         ticks = 0;
         try {
             require(ownsSave(p.worldObj.getSaveHandler().getWorldDirectory().toPath()), "active QA save ownership");
+            if (stage == 1 && Boolean.getBoolean("terminal.validation.recipeOnly")) {
+                checkRecipe(p);
+                write("PASS terminal recipe");
+                stage = 10;
+                return;
+            }
             if (stage == 1 && Boolean.getBoolean("terminal.validation.obstructions")) {
                 obstructions = new ObstructionCases(p);
                 stage = 62;
@@ -2360,13 +2367,37 @@ public class TerminalValidation {
     private void checkRecipe(EntityPlayerMP p) {
         Container empty = new Container(){public boolean canInteractWith(net.minecraft.entity.player.EntityPlayer player){return true;}};
         InventoryCrafting grid=new InventoryCrafting(empty,3,3);
-        String[] ingredients={"screwSteel","paneGlass","screwSteel","plateSteel","book","plateSteel","screwSteel","dustRedstone","screwSteel"};
-        for(int i=0;i<9;i++){
-            String key=ingredients[i];
-            grid.setInventorySlotContents(i,key.equals("book")?new ItemStack(Items.book):OreDictionary.getOres(key).get(0).copy());
+        CraftingManager recipes = CraftingManager.getInstance();
+        ItemStack screw = OreDictionary.getOres("screwStainlessSteel").get(0);
+        ItemStack plate = OreDictionary.getOres("plateStainlessSteel").get(0);
+        ItemStack projector = new ItemStack(StructureLibAPI.getDefaultHologramItem());
+        for (int i = 0; i < 9; i++) {
+            grid.setInventorySlotContents(i, i == 4 ? projector : (i % 2 == 0 ? screw : plate).copy());
         }
-        ItemStack output=CraftingManager.getInstance().findMatchingRecipe(grid,p.worldObj);
-        require(output!=null && output.getItem()==AdvancedTerminal.ITEM,"crafting recipe");
+        ItemStack output = recipes.findMatchingRecipe(grid,p.worldObj);
+        require(output != null && output.getItem() == AdvancedTerminal.ITEM && output.stackSize == 1,
+            "one terminal from the StructureLib projector and stainless parts");
+        log("PASS 4 x " + screw.getDisplayName() + ", 4 x " + plate.getDisplayName() + ", 1 x "
+            + projector.getDisplayName() + " -> 1 x " + output.getDisplayName());
+        ItemStack steelScrew = OreDictionary.getOres("screwSteel").get(0);
+        ItemStack steelPlate = OreDictionary.getOres("plateSteel").get(0);
+        for (int slot : new int[]{0,1,4}) {
+            ItemStack original = grid.getStackInSlot(slot);
+            grid.setInventorySlotContents(slot, slot == 4 ? new ItemStack(Items.book)
+                : (slot == 0 ? steelScrew : steelPlate).copy());
+            output = recipes.findMatchingRecipe(grid,p.worldObj);
+            require(output == null || output.getItem() != AdvancedTerminal.ITEM, "wrong ingredient at " + slot);
+            grid.setInventorySlotContents(slot,original);
+        }
+        log("PASS rejects ordinary steel screw, ordinary steel plate and book substitutions");
+        for (int i : new int[]{0,2,6,8}) grid.setInventorySlotContents(i,steelScrew.copy());
+        for (int i : new int[]{3,5}) grid.setInventorySlotContents(i,steelPlate.copy());
+        grid.setInventorySlotContents(1,OreDictionary.getOres("paneGlass").get(0).copy());
+        grid.setInventorySlotContents(4,new ItemStack(Items.book));
+        grid.setInventorySlotContents(7,new ItemStack(Items.redstone));
+        output = recipes.findMatchingRecipe(grid,p.worldObj);
+        require(output == null || output.getItem() != AdvancedTerminal.ITEM, "old terminal recipe removed");
+        log("PASS old steel, glass, book and redstone recipe removed");
     }
     private static void clear(World world,int x,int y,int z){
         for(int i=-3;i<=3;i++)for(int j=0;j<8;j++)for(int k=-3;k<=3;k++)world.setBlockToAir(x+i,y+j,z+k);

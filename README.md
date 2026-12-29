@@ -1,6 +1,6 @@
 # 天工尺 · GTNH Advanced Terminal
 
-**方寸之间，量尽千机。** 天工尺是原来的「高级终端」，可在真实世界中预览、定位、搭建、替换和拆除多方块机器。v2.2.2 面向 GTNH 2.9.3（Minecraft 1.7.10）。原有终端、配方和设置继续可用，物品 ID 仍为 `gtnhterminal:advanced_terminal`。
+**方寸之间，量尽千机。** 天工尺是原来的「高级终端」，可在真实世界中预览、定位、搭建、替换和拆除多方块机器。v2.2.3 面向 GTNH 2.9.3（Minecraft 1.7.10）。已有的天工尺和设置继续可用，物品 ID 仍为 `gtnhterminal:advanced_terminal`。
 
 从[发行页](https://github.com/FJXRichard/GTNH-Advanced-Terminal/releases/latest)下载正式版 JAR，放进整合包的 `mods` 目录。升级时先移出旧版 JAR。**联机时请同时更新客户端和服务端。** 投影按键由客户端读取，换件、扣料和回收由服务端执行。发行页也提供源码压缩包。
 
@@ -220,17 +220,19 @@
 - 注册到 StructureLib 的频道，以及从 NEI 的 C 按钮复制到终端上的自定义频道，可以在机器原生的投影和搭建逻辑中使用。已发现且开放编辑的频道可手动输入数值。机器内部私有的信道需要机器提供 StructureLib 接口。跨等级替换还需要能从结构位置和已注册或已适配的方块变体确定旧件和新件。
 - 普通频道值以整数保存，不受物品每组 64 个的限制。开放数值输入的频道当前可输入 1 至 8 位数字，具体支持的等级由机器及该频道定义决定。线圈和玻璃按各自的有效等级或型号提供选项，重复片设置上限为 256。
 
-## 配方
+## 配方（2.2.3）
+
+在工作台中用 1 个 StructureLib 多方块机器全息投影仪、4 颗不锈钢螺丝和 4 块不锈钢板合成 1 把天工尺。部分汉化显示为「多方块结构全息投影仪」，在 NEI 搜索「全息投影仪」即可找到。原来的钢制配方已移除。
 
 | | | |
 | --- | --- | --- |
-| 钢螺丝 | 玻璃板 | 钢螺丝 |
-| 钢板 | 书 | 钢板 |
-| 钢螺丝 | 红石粉 | 钢螺丝 |
+| 不锈钢螺丝 | 不锈钢板 | 不锈钢螺丝 |
+| 不锈钢板 | 多方块机器全息投影仪 | 不锈钢板 |
+| 不锈钢螺丝 | 不锈钢板 | 不锈钢螺丝 |
 
 ## 构建
 
-用 JDK 25 跑 Gradle，另备 JDK 8 和 JDK 17 工具链。在仓库根目录执行 `gradlew.bat reobfJar`，生成 `build/libs/gtnh-advanced-terminal-2.2.2.jar`。结构扫描使用 GTNH 自带的 UniMixins。
+用 JDK 25 跑 Gradle，另备 JDK 8 和 JDK 17 工具链。在仓库根目录执行 `gradlew.bat reobfJar`，生成 `build/libs/gtnh-advanced-terminal-2.2.3.jar`。结构扫描使用 GTNH 自带的 UniMixins。
 
 `src/qa` 下的游戏内验收模组可通过 `gradlew.bat -PterminalQa reobfJar` 单独构建。仅在专用测试实例中同时安装正式包和 QA 包，并创建 `.minecraft/.terminal-validation` 标记。每次运行会创建独立的 `Terminal-validation-*` 平坦测试世界，并在实例目录写入验收结果。
 
@@ -245,6 +247,8 @@
 投影验收还会逐层核对高炉、3/6/12 层蒸馏塔、T4 纳米锻炉在四种朝向和镜像下的 X、Y、Z 切片，验证显示单层时仍完整扣除高炉外壳和线圈。对齐覆盖已成型主机的服务端测量、单方块和双角点、六向净距、奇偶中心、旋转镜像、吸附、撤销和误操作拦截。
 
 要用当前启用的资源包检查界面，可添加 `-Dterminal.validation.keepTheme=true`。完整验收会保留启动时的材质设置，实机截图写入测试实例的 `screenshots` 目录。
+
+添加 JVM 参数 `-Dterminal.validation.recipeOnly=true` 可单独检查新版合成配方、普通钢替代品和旧配方。
 
 添加 JVM 参数 `-Dterminal.validation.obstructions=true` 可单独检查洗矿厂、工业筛选机、工业离心机和工业粉碎机的已装仓室，以及多个障碍的显示与清除。
 

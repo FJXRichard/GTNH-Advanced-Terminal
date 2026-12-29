@@ -1,5 +1,6 @@
 package local.gtnh.terminal;
 
+import com.gtnewhorizon.structurelib.StructureLibAPI;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.SidedProxy;
@@ -9,13 +10,12 @@ import cpw.mods.fml.common.network.IGuiHandler;
 import cpw.mods.fml.common.network.NetworkRegistry;
 import cpw.mods.fml.common.registry.GameRegistry;
 import net.minecraft.entity.player.EntityPlayer;
-import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.oredict.ShapedOreRecipe;
 
-@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.2.2",
+@Mod(modid = AdvancedTerminal.ID, name = "Tian Gong Ruler (GTNH Advanced Terminal)", version = "2.2.3",
     acceptedMinecraftVersions = "[1.7.10]",
     dependencies = "required-after:gregtech;required-after:structurelib;required-after:appliedenergistics2;after:NotEnoughItems")
 public class AdvancedTerminal {
@@ -52,8 +52,8 @@ public class AdvancedTerminal {
     @Mod.EventHandler
     public void init(FMLInitializationEvent event) {
         gui.init();
-        GameRegistry.addRecipe(new ShapedOreRecipe(new ItemStack(ITEM), "SGS", "PBP", "SRS",
-            'S', "screwSteel", 'G', "paneGlass", 'P', "plateSteel", 'B', Items.book, 'R', "dustRedstone"));
+        GameRegistry.addRecipe(new ShapedOreRecipe(new ItemStack(ITEM), "SPS", "PHP", "SPS",
+            'S', "screwStainlessSteel", 'P', "plateStainlessSteel", 'H', StructureLibAPI.getDefaultHologramItem()));
     }
 
     public static class Gui implements IGuiHandler {
