@@ -20,12 +20,12 @@ final class ProjectionSupport {
     }
 
     static ProjectionSupport find(World world, Vec3 eye, int reach, ProjectionShape shape, ForgeDirection facing,
-            boolean mirror, int focus, int x, int y, int z, ProjectionSupport previous) {
+            boolean mirror, boolean inverted, int focus, int x, int y, int z, ProjectionSupport previous) {
         // Keep an exact off-centre hit (pipes, slabs) if it still describes the same controller.
         if (previous != null) {
             MovingObjectPosition h = previous.hit;
             ForgeDirection normal = ForgeDirection.getOrientation(h.sideHit);
-            ChunkCoordinates p = shape.anchor(facing, mirror, previous.focus);
+            ChunkCoordinates p = shape.anchor(facing, mirror, inverted, previous.focus);
             if (h.blockX + normal.offsetX == x + p.posX && h.blockY + normal.offsetY == y + p.posY
                 && h.blockZ + normal.offsetZ == z + p.posZ && world.blockExists(h.blockX,h.blockY,h.blockZ)) {
                 Vec3 inside = h.hitVec.addVector(-.001 * normal.offsetX, -.001 * normal.offsetY, -.001 * normal.offsetZ);
@@ -40,7 +40,7 @@ final class ProjectionSupport {
         for (int i = -1; i < ProjectionShape.ANCHOR_COUNT; i++) {
             if (i == focus) continue;
             int index = i < 0 ? focus : i;
-            ChunkCoordinates p = shape.anchor(facing, mirror, index);
+            ChunkCoordinates p = shape.anchor(facing, mirror, inverted, index);
             int a = x+p.posX, b = y+p.posY, c = z+p.posZ;
             if (eye.squareDistanceTo(a+.5,b+.5,c+.5) > (reach+1)*(reach+1)) continue;
             for (ForgeDirection n : NORMALS) {

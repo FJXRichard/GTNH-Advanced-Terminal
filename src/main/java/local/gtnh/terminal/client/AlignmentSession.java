@@ -27,7 +27,7 @@ final class AlignmentSession {
     private Selection undoSelection;
     private AlignmentPlan undoPlan;
     private Point first, pending;
-    private int pick, request, timeout;
+    private int pick, request, timeout, hitSide;
     private boolean dirty, resumeDraft;
     String hint;
     private int validityTicks;
@@ -38,7 +38,9 @@ final class AlignmentSession {
         final int meta;
         final TileEntity tile;
         Point(World world, MovingObjectPosition hit) {
-            int x = hit.blockX, y = hit.blockY, z = hit.blockZ;
+            this(world,hit.blockX,hit.blockY,hit.blockZ);
+        }
+        Point(World world,int x,int y,int z) {
             at = new ChunkCoordinates(x,y,z);
             block = world.getBlock(x,y,z);
             meta = world.getBlockMetadata(x,y,z);
@@ -216,12 +218,18 @@ final class AlignmentSession {
         MovingObjectPosition hit = aim();
         if (hit == null) { hint = tr("projectAim"); return; }
         Point p = new Point(mc.theWorld,hit);
-        if (pick == 1) {
-            if (!(p.tile instanceof IGregTechTileEntity)) { fail("alignManual"); return; }
+        if (pick == 6) {
+            view.heightEditor.floor(hit.blockY);
+            mc.displayGuiScreen(returnScreen());
+            return;
+        }
+        if (pick == 1 || pick==5 || pick==7) {
+            hitSide=hit.sideHit;
+            if (pick==1 && !(p.tile instanceof IGregTechTileEntity)) { fail("alignManual"); return; }
             pending = p;
             request = view.nextId();
             timeout = 100;
-            ReferenceQuery.send(request,mc.thePlayer.dimension,hit);
+            ReferenceQuery.send(request,mc.thePlayer.dimension,hit,pick!=1);
             return;
         }
         if (pick == 3) { first = p; pick = 4; hint = null; return; }
@@ -233,6 +241,7 @@ final class AlignmentSession {
 
     private void fail(String key) {
         hint = tr(key);
+        if (pick==7 && view.heightEditor!=null) view.heightEditor.reference(null);
         mc.displayGuiScreen(returnScreen());
     }
 
@@ -240,12 +249,19 @@ final class AlignmentSession {
         if (request != 0) {
             if (result != null && result.id == request) {
                 if (result.bounds == null || !pending.valid(mc.theWorld)) { fail("alignManual"); return; }
+                if (!mc.theWorld.blockExists(result.cx,result.cy,result.cz)) { fail("alignLost"); return; }
+                Point controller = new Point(mc.theWorld,result.cx,result.cy,result.cz);
                 String label = new ItemStack(GregTechAPI.sBlockMachines,1,result.model).getDisplayName();
-                Selection next = new Selection(pending,null,label,result.face,result.model);
+                Selection next = new Selection(controller,pick==5 ? pending:null,label,result.face,result.model);
                 next.mirror = result.mirror;
                 if (!next.valid(mc.theWorld)) { fail("alignLost"); return; }
+                if (pick==7) {
+                    view.heightEditor.reference(result.bounds);
+                    mc.displayGuiScreen(returnScreen());
+                    return;
+                }
                 selected = next;
-                select(new AlignmentPlan(result.bounds,pending.at,result.face));
+                select(new AlignmentPlan(result.bounds,controller.at,result.face));
             } else if (--timeout <= 0) fail("alignManual");
         }
         if (plan != null && --validityTicks <= 0) {
@@ -269,6 +285,10 @@ final class AlignmentSession {
         if (plan != null) { next.gap = plan.gap; next.radius = plan.radius; next.snap = plan.snap; }
         plan = next;
         plan.recommend(shape().offset(view.coordinate(0),view.coordinate(1),view.coordinate(2)),view.face());
+        if (pick==5) {
+            plan.side=hitSide<2 ? hitSide+2 : hitSide<4 ? hitSide+2 : hitSide-4;
+            plan.rules[1]=Rule.LOW;
+        }
         preview();
         mc.displayGuiScreen(returnScreen());
     }

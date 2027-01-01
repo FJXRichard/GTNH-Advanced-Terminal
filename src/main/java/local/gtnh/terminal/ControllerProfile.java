@@ -94,7 +94,8 @@ public final class ControllerProfile {
     }
 
     public static boolean isReference(String channel) {
-        return CHANNEL.equals(channel) || TIER.equals(channel) || Cleanroom.CHANNEL.equals(channel);
+        return CHANNEL.equals(channel) || TIER.equals(channel) || Cleanroom.CHANNEL.equals(channel)
+            || Settings.PREFERENCES.equals(channel);
     }
 
     static MTEEnhancedMultiBlockBase<?> machine(ItemStack stack) {

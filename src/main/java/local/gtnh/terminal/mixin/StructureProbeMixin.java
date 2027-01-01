@@ -21,6 +21,7 @@ public abstract class StructureProbeMixin implements MeasuredStructure.Source {
     @Inject(method = "onStructureCheckFinished", at = @At("HEAD"), require = 0)
     private void captureTerminalBounds(IGregTechTileEntity tile, CallbackInfo info) {
         gtnhterminal$measurement = MeasuredStructure.read(this);
+        MeasuredStructure.record(tile,gtnhterminal$measurement);
     }
 
     @Inject(method = "buildPiece", at = @At("HEAD"), cancellable = true)

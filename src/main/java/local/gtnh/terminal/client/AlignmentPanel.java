@@ -16,9 +16,10 @@ final class AlignmentPanel extends ProjectionPage {
 
     @Override void build() {
         add(63,81,6,36,tr("alignForget"));
-        add(34,7,28,42,tr("alignMachine"));
-        add(35,53,28,42,tr("alignBlock"));
-        add(36,99,28,42,tr("alignBox"));
+        add(84,7,28,32,tr("alignSurface"));
+        add(34,41,28,32,tr("alignMachine"));
+        add(35,75,28,32,tr("alignBlock"));
+        add(36,109,28,32,tr("alignBox"));
         for (int i=0;i<6;i++) add(37+i,7+(i%3)*46,60+(i/3)*19,42,tr("alignSide"+i));
         add(43,7,99,65,"");
         add(44,76,99,65,"");
@@ -61,6 +62,7 @@ final class AlignmentPanel extends ProjectionPage {
 
     @Override void press(int id) {
         AlignmentPlan p = session.plan;
+        if (id==84) { session.choose(5); return; }
         if (id >= 34 && id <= 36) { session.choose(id-33); return; }
         if (id == 54) { session.undo(); screen.show(null); return; }
         if (id == 55) { back(); return; }
@@ -94,7 +96,7 @@ final class AlignmentPanel extends ProjectionPage {
     }
 
     @Override boolean wheel(int x, int y, int delta) {
-        if (session.plan == null || x < 7 || x >= 82 || y < 119 || y >= 157) return false;
+        if (session.plan == null) return false;
         gap(session.plan.gap+delta);
         return true;
     }
@@ -126,7 +128,7 @@ final class AlignmentPanel extends ProjectionPage {
 
     @Override String tip(int x, int y) {
         if (x < 7 || x >= 141) return null;
-        if (y >= 28 && y < 46) return tr(x < 52 ? "alignMachineTip" : x < 98 ? "alignBlockTip" : "alignBoxTip");
+        if (y >= 28 && y < 46) return tr(x < 40 ? "alignSurfaceTip" : x < 74 ? "alignMachineTip" : x < 108 ? "alignBlockTip" : "alignBoxTip");
         if (session.plan == null) return null;
         if (y>=6 && y<24 && x>=81 && x<117) return tr("alignForgetTip");
         if (y >= 99 && y < 117) return tr("alignRuleTip");

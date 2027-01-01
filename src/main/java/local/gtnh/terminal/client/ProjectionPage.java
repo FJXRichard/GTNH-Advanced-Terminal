@@ -11,7 +11,7 @@ abstract class ProjectionPage {
     final WorldProjection view;
     final Minecraft mc = Minecraft.getMinecraft();
     private GuiTextField input;
-    private int inputX;
+    private int inputX, inputY;
     private IntConsumer commit;
 
     ProjectionPage(ProjectionScreen screen, WorldProjection view) {
@@ -27,6 +27,8 @@ abstract class ProjectionPage {
     abstract boolean click(int x, int y);
     boolean wheel(int x, int y, int step) { return false; }
     void drag(int x) {}
+    void tick() {}
+    void overlay(int mouseX,int mouseY) {}
     void back() { screen.show(null); }
     final boolean editing() { return input != null; }
     String tip(int x, int y) { return null; }
@@ -39,6 +41,7 @@ abstract class ProjectionPage {
 
     final void edit(int x, int y, int width, int value, IntConsumer submit) {
         inputX = x;
+        inputY = y;
         input = new NumericField(mc.fontRenderer,x+4,y+5,width-8,10,false);
         input.setEnableBackgroundDrawing(false);
         input.setMaxStringLength(7);
@@ -50,7 +53,7 @@ abstract class ProjectionPage {
 
     final void field(TerminalTheme theme, int x, int y, int width, String text) {
         theme.field.drawFramed(mc,x,y,width,18);
-        if (input != null && inputX == x) {
+        if (input != null && inputX == x && inputY == y) {
             input.setTextColor(theme.field.text);
             input.drawTextBox();
         } else screen.center(text,x,y+5,width,theme.field.text);

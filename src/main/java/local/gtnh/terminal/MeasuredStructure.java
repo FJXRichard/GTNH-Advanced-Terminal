@@ -15,6 +15,36 @@ public final class MeasuredStructure {
 
     private static final Field[] FIELDS = fields();
     public final ProjectionBounds bounds;
+    // Only already measured, formed machines are candidates. No searches through blocks/chunks.
+    private static final java.util.Map<net.minecraft.tileentity.TileEntity,MeasuredStructure> FORMED =
+        new java.util.WeakHashMap<>();
+
+    public static synchronized void record(Object controller,MeasuredStructure data) {
+        if (!(controller instanceof net.minecraft.tileentity.TileEntity)) return;
+        net.minecraft.tileentity.TileEntity tile=(net.minecraft.tileentity.TileEntity)controller;
+        if (tile.getWorldObj()==null || tile.getWorldObj().isRemote) return;
+        if (data==null) FORMED.remove(tile);
+        else FORMED.put(tile,data);
+    }
+
+    static synchronized net.minecraft.tileentity.TileEntity surface(net.minecraft.world.World world,
+            int x,int y,int z,int side) {
+        net.minecraft.tileentity.TileEntity found=null;
+        int axis=side<2?1:side<4?2:0;
+        int hit=axis==0?x:axis==1?y:z;
+        for (java.util.Map.Entry<net.minecraft.tileentity.TileEntity,MeasuredStructure> entry:FORMED.entrySet()) {
+            net.minecraft.tileentity.TileEntity tile=entry.getKey();
+            if (tile==null || tile.isInvalid() || tile.getWorldObj()!=world) continue;
+            ProjectionBounds box=entry.getValue().bounds;
+            if (x<box.min(0) || x>box.max(0) || y<box.min(1) || y>box.max(1)
+                || z<box.min(2) || z>box.max(2) || hit!=((side&1)==0?box.min(axis):box.max(axis))) continue;
+            if (!world.blockExists(tile.xCoord,tile.yCoord,tile.zCoord)
+                || world.getTileEntity(tile.xCoord,tile.yCoord,tile.zCoord)!=tile) continue;
+            if (found!=null) return null; // A shared wall needs an explicit controller.
+            found=tile;
+        }
+        return found;
+    }
     final ExtendedFacing facing;
 
     private MeasuredStructure(ProjectionBounds bounds, ExtendedFacing facing) {

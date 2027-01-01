@@ -39,7 +39,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
     private static final int AIR = -1;
     private int x, y, z, side, facing, dimension, controller, tier;
     private float hitX, hitY, hitZ;
-    private boolean build, mirror;
+    private boolean build, mirror, inverted;
     private int focus;
     private int request, expectedX, expectedY, expectedZ;
     private boolean committed;
@@ -60,11 +60,11 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
 
     public static void send(ItemStack terminal, int dimension, MovingObjectPosition hit, ForgeDirection face,
             boolean build, int focus, boolean mirror) {
-        send(terminal, dimension, hit, face, build, focus, mirror, 0, 0, 0, 0);
+        send(terminal, dimension, hit, face, build, focus, mirror, false, 0, 0, 0, 0);
     }
 
     public static void send(ItemStack terminal, int dimension, MovingObjectPosition hit, ForgeDirection face,
-            boolean build, int focus, boolean mirror, int request, int px, int py, int pz) {
+            boolean build, int focus, boolean mirror, boolean inverted, int request, int px, int py, int pz) {
         ProjectionPlacement p = new ProjectionPlacement();
         p.request = request;
         p.expectedX = px;
@@ -72,6 +72,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         p.expectedZ = pz;
         p.focus = focus;
         p.mirror = mirror;
+        p.inverted = inverted;
         if (hit == null) {
             p.x=px; p.y=py; p.z=pz;
             p.side=AIR;
@@ -102,7 +103,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
     @Override public void toBytes(ByteBuf buf) {
         buf.writeInt(x).writeInt(y).writeInt(z).writeByte(side).writeByte(facing)
             .writeFloat(hitX).writeFloat(hitY).writeFloat(hitZ)
-            .writeInt(dimension).writeInt(controller).writeInt(tier).writeBoolean(build).writeByte(focus).writeBoolean(mirror);
+            .writeInt(dimension).writeInt(controller).writeInt(tier).writeBoolean(build).writeByte(inverted ? focus | 0x80 : focus).writeBoolean(mirror);
         buf.writeInt(request).writeInt(expectedX).writeInt(expectedY).writeInt(expectedZ);
     }
 
@@ -119,7 +120,10 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
         controller = buf.readInt();
         tier = buf.readInt();
         build = buf.readBoolean();
-        focus = buf.readByte();
+        // Older servers reject negative pivot IDs instead of silently building upright.
+        int pivot = buf.readUnsignedByte();
+        inverted = (pivot & 0x80) != 0;
+        focus = pivot & 0x7f;
         mirror = buf.readBoolean();
         request = buf.readInt();
         expectedX = buf.readInt();
@@ -191,6 +195,10 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             return;
         }
         ForgeDirection face = ForgeDirection.getOrientation(facing);
+        if (inverted && (face.offsetY != 0 || Cleanroom.matches(model))) {
+            TerminalItem.say(player, "invertDenied");
+            return;
+        }
         boolean air = side == AIR;
         int reach = AdvancedTerminal.projectionReach;
         Vec3 eye = Vec3.createVectorHelper(player.posX, player.posY + player.getEyeHeight(), player.posZ);
@@ -231,7 +239,7 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
                 TerminalItem.say(player, "projectUnsupported");
                 return;
             }
-            offset = shape.anchor(face, mirror, focus);
+            offset = shape.anchor(face, mirror, inverted, focus);
         }
         int px = anchor.posX - offset.posX, py = anchor.posY - offset.posY, pz = anchor.posZ - offset.posZ;
         if (Cleanroom.matches(model) && (face.offsetY != 0 || mirror || py-Cleanroom.read(held).height+1 < 0 || py >= world.getHeight())) {
@@ -281,14 +289,15 @@ public final class ProjectionPlacement implements IMessage, IMessageHandler<Proj
             target = TerminalItem.targetAt(tile);
             if (target instanceof IAlignment) {
                 IAlignment alignment = (IAlignment)target;
-                if (alignment.getExtendedFacing() != ProjectionShape.facing(face,mirror))
-                    alignment.checkedSetExtendedFacing(ProjectionShape.facing(face,mirror));
-                if (alignment.getExtendedFacing() != ProjectionShape.facing(face,mirror)) {
-                    TerminalItem.say(player,mirror ? "mirrorDenied" : "faceDenied");
+                com.gtnewhorizon.structurelib.alignment.enumerable.ExtendedFacing desired =
+                    ProjectionShape.facing(face,mirror,inverted);
+                if (alignment.getExtendedFacing() != desired) alignment.checkedSetExtendedFacing(desired);
+                if (alignment.getExtendedFacing() != desired) {
+                    TerminalItem.say(player,inverted ? "invertDenied" : mirror ? "mirrorDenied" : "faceDenied");
                     return;
                 }
-            } else if (mirror) {
-                TerminalItem.say(player,"mirrorDenied");
+            } else if (mirror || inverted) {
+                TerminalItem.say(player,inverted ? "invertDenied" : "mirrorDenied");
                 return;
             }
             if (target == null || gt.getFrontFacing() != face || gt.getMetaTileID() != model.getItemDamage()

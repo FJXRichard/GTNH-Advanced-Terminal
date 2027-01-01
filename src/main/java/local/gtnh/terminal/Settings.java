@@ -22,6 +22,8 @@ public final class Settings {
     static final boolean HAS_MACHINE_CHANNELS = hasMachineChannels();
     public static final int MAX_REPEAT = 256;
 
+    // Saved build preferences travel in the normal StructureLib channel update, never a client NBT blob.
+    static final String PREFERENCES = "gtnhterminal_preferences";
     private static final String REPEAT_TAG = "RepeatPieces";
     private static final String REPLACE_TAG = "ReplaceCoils";
     private static final String DISMANTLE_TAG = "Dismantle";
@@ -43,14 +45,21 @@ public final class Settings {
     public Settings(ItemStack stack) {
         NBTTagCompound data = stack.getTagCompound();
         int mode = data == null ? 0 : data.getInteger(BUILD_TAG);
+        int profile=channel(stack,PREFERENCES)-1;
+        boolean saved=profile>=0 && profile<6*MAX_REPEAT;
+        if (saved) mode=(profile/MAX_REPEAT)%3;
         buildMode = mode == 1 ? BuildMode.FAST : mode == 2 ? BuildMode.PRECISE : BuildMode.SMART;
         coil = clamp(channel(stack, COIL) - 1, 0, HeatingCoilLevel.getMaxTier());
-        repeat = clamp(data == null ? 1 : data.getInteger(REPEAT_TAG), 1, MAX_REPEAT);
+        repeat = saved ? profile%MAX_REPEAT+1 : clamp(data == null ? 1 : data.getInteger(REPEAT_TAG), 1, MAX_REPEAT);
         shellOnly = channel(stack, HATCH) == 0;
         dismantle = data != null && data.getBoolean(DISMANTLE_TAG);
         replaceBlocks = !dismantle && data != null && data.getBoolean(REPLACE_TAG);
-        useAE = data != null && data.getBoolean(AE_TAG);
+        useAE = saved ? profile>=3*MAX_REPEAT : data != null && data.getBoolean(AE_TAG);
         hasMELink = data != null && data.hasKey(LINK_TAG, 10);
+    }
+
+    public static void preferences(ItemStack stack,int repeat,int speed,boolean ae) {
+        setChannel(stack,PREFERENCES,clamp(repeat,1,MAX_REPEAT)+MAX_REPEAT*(clamp(speed,0,2)+(ae?3:0)));
     }
 
     public HeatingCoilLevel material() {
@@ -87,6 +96,12 @@ public final class Settings {
     }
 
     void adjust(ItemStack stack, int action) {
+        if (channel(stack,PREFERENCES)>0) {
+            data(stack).setInteger(REPEAT_TAG,repeat);
+            data(stack).setInteger(BUILD_TAG,buildMode.ordinal());
+            data(stack).setBoolean(AE_TAG,useAE);
+            setChannel(stack,PREFERENCES,0);
+        }
         switch (action) {
             case 0: setChannel(stack, COIL, Math.max(1, coil)); break;
             case 1: setChannel(stack, COIL, Math.min(HeatingCoilLevel.getMaxTier() + 1, coil + 2)); break;
@@ -142,6 +157,7 @@ public final class Settings {
     ItemStack trigger(ItemStack held, IConstructable target, int id) {
         ItemStack result = held.copy();
         ControllerProfile.clear(result);
+        setChannel(result,PREFERENCES,0);
         if (!(target instanceof gregtech.common.tileentities.machines.multi.MTECleanroom))
             Cleanroom.reset(result);
         if (!HAS_MACHINE_CHANNELS) {

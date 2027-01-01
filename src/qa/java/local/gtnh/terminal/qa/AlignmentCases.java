@@ -35,7 +35,7 @@ final class AlignmentCases {
         removePoint = false;
     }
     private float yaw, pitch;
-    private boolean capturedPick, capturedPanel;
+    private boolean capturedPick, capturedPanel, capturedAxes, capturedHeight;
     private final Minecraft mc = Minecraft.getMinecraft();
 
     void setup(EntityPlayerMP p, int px, int pz) {
@@ -122,7 +122,13 @@ final class AlignmentCases {
     }
 
     boolean tick(int px, int pz) throws Exception {
-        if (phase == 0) {
+        if (phase==0 && !capturedAxes) return false;
+        if (phase==0) {
+            PositionCases.check(mc,px,160,pz);
+            clickButton(mc,65);
+            phase=20;
+        } else if (phase==20 && capturedHeight) {
+            clickButton(mc,83);
             yaw = mc.thePlayer.rotationYaw;
             pitch = mc.thePlayer.rotationPitch;
             clickButton(mc,18);
@@ -175,6 +181,21 @@ final class AlignmentCases {
         } else if (phase == 5 && !removePoint && !button(mc.currentScreen,53).enabled) {
             pose(px,160,pz);
             log("PASS removed reference disables apply and restores position without placement");
+            clickButton(mc,84);
+            aim(x,161,z);
+            projectionMouse(1,0);
+            phase=21;
+        } else if (phase==21 && mc.currentScreen!=null) {
+            AlignmentPlan face=(AlignmentPlan)field(field(view(),"alignment"),"plan");
+            require(face!=null && face.side==4 && face.reference.size(0)==3 && face.reference.size(1)==4
+                && face.controller.posY==160 && face.rules[1]==Rule.LOW,"north coil surface maps to formed controller");
+            call(mc.currentScreen,"scroll",1,1,1);
+            require(face.gap==1 && at(1)==160,"wheel over world changes gap with bottom aligned");
+            clickButton(mc,47);
+            clickButton(mc,54);
+            pose(px,160,pz);
+            log("PASS casing face maps to measured server bounds, correct side and gap without clicking controller");
+            clickButton(mc,18);
             clickButton(mc,34);
             aim(x,160,z);
             mc.thePlayer.prevRotationPitch = mc.thePlayer.rotationPitch;
@@ -253,9 +274,11 @@ final class AlignmentCases {
 
     void capture() {
         String name;
-        if (phase==1 && !capturedPick) { name = "select"; capturedPick = true; }
+        if (phase==0 && !capturedAxes) { name="axes"; capturedAxes=true; }
+        else if (phase==20 && !capturedHeight) { name="height"; capturedHeight=true; }
+        else if (phase==1 && !capturedPick) { name = "select"; capturedPick = true; }
         else if (phase==3 && !capturedPanel) { name = "align"; capturedPanel = true; }
         else return;
-        ScreenShotHelper.saveScreenshot(mc.mcDataDir,"terminal-2.1-"+name+".png",mc.displayWidth,mc.displayHeight,mc.getFramebuffer());
+        ScreenShotHelper.saveScreenshot(mc.mcDataDir,"terminal-2.3-"+name+".png",mc.displayWidth,mc.displayHeight,mc.getFramebuffer());
     }
 }

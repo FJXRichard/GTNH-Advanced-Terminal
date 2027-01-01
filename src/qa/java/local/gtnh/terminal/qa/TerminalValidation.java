@@ -195,6 +195,18 @@ public class TerminalValidation {
                         k.getKeyDescription().equals("terminal.key.edit")), "no dedicated projection key");
                     require(mc.thePlayer.rayTrace(32,1f) != null && mc.thePlayer.rayTrace(32,1f).blockZ == projectionZ
                         && mc.thePlayer.rayTrace(32,1f).sideHit == 1, "projection aim " + mc.thePlayer.rayTrace(32,1f));
+                    Object preview = ProjectionCases.view();
+                    withShift(() -> {
+                        ProjectionCases.call(preview,"aim");
+                        require((boolean)ProjectionCases.call(preview,"floating"),"Shift ignores visible terrain");
+                        projectionMouse(2,0);
+                    });
+                    require((boolean)ProjectionCases.field(preview,"inverted"),"Shift-middle inverts");
+                    withShift(() -> projectionMouse(2,0));
+                    ProjectionCases.call(preview,"aim");
+                    require(!(boolean)ProjectionCases.call(preview,"floating")
+                        && !(boolean)ProjectionCases.field(preview,"inverted"),"release restores support and second toggle restores orientation");
+                    log("PASS Shift forces air over terrain, release restores support, inversion toggles");
                     projectionMouse(-1,120);
                     require((int)ProjectionCases.field(ProjectionCases.view(),"rotation")==0,"wheel over terrain preserves facing");
                     ProjectionCases.press(org.lwjgl.input.Keyboard.KEY_R,'r',false);
@@ -309,6 +321,11 @@ public class TerminalValidation {
                     log("PASS pinned world panel, nudge, pivot, restore, turn away, single pending request and failed placement retry");
                     mc.thePlayer.rotationYaw -= 95;
                     ProjectionCases.single();
+                    Object projection = ProjectionCases.view();
+                    for (int n=0; n<10 && (int)ProjectionCases.field(projection,"focus") != 9; n++)
+                        ProjectionCases.call(projection,"cycle",1);
+                    withShift(() -> projectionMouse(2,0));
+                    pose(placedX,163,placedZ);
                     stage = 45;
                     shiftRightClick();
                     require(mc.currentScreen == null, "Shift + right-click places without reopening controls");
@@ -1192,12 +1209,14 @@ public class TerminalValidation {
             verifiedVeto = true;
             return;
         }
-        if (stage == 45 && e.player.worldObj.getTileEntity(placedX,160,placedZ) != null) {
+        if (stage == 45 && e.player.worldObj.getTileEntity(placedX,163,placedZ) != null) {
             try {
                 World world = e.player.worldObj;
-                IGregTechTileEntity gt = (IGregTechTileEntity)world.getTileEntity(placedX,160,placedZ);
+                IGregTechTileEntity gt = (IGregTechTileEntity)world.getTileEntity(placedX,163,placedZ);
                 require(gt.getFrontFacing() == ForgeDirection.EAST && gt.getMetaTileEntity() instanceof MTEElectricBlastFurnace
-                    && ((com.gtnewhorizon.structurelib.alignment.IAlignment)gt.getMetaTileEntity()).getFlip().isHorizontallyFlipped(),
+                    && ((MTEElectricBlastFurnace)gt.getMetaTileEntity()).getRotation()
+                        == com.gtnewhorizon.structurelib.alignment.enumerable.Rotation.UPSIDE_DOWN
+                    && !((MTEElectricBlastFurnace)gt.getMetaTileEntity()).getFlip().isHorizontallyFlipped(),
                     "projected controller orientation");
                 int meta = BlockCasings5.getMetaFromCoilHeat(new Settings(e.player.getHeldItem()).material());
                 int casings = count(world,placedX,160,placedZ,GregTechAPI.sBlockCasings1,11);
@@ -1205,7 +1224,7 @@ public class TerminalValidation {
                 require(e.player.inventory.mainInventory[9] == null && e.player.inventory.mainInventory[10] == null
                     && e.player.inventory.mainInventory[11] == null && casings == 16 && coils == 16,
                     "all layers and survival debit, casings=" + casings + ", coils=" + coils);
-                log("PASS single layer visible, full controller + 16 casings + 16 coils built and debited");
+                log("PASS inverted EBF controller at Y=163, single layer visible, full controller + 16 casings + 16 coils built and debited");
                 log("PASS world projection, right-click adjustment, Shift + right-click placement and survival shell");
                 projectionDone = true;
                 cleanroom = new CleanroomCases((EntityPlayerMP)e.player,projectionX,projectionZ);

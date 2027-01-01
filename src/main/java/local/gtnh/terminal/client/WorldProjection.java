@@ -14,7 +14,6 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 import local.gtnh.terminal.ControllerProfile;
 import local.gtnh.terminal.AdvancedTerminal;
 import local.gtnh.terminal.AirPlacement;
-import com.gtnewhorizon.structurelib.StructureLib;
 import gregtech.api.GregTechAPI;
 import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
 import local.gtnh.terminal.ProjectionPlacement;
@@ -63,7 +62,7 @@ public final class WorldProjection {
     private ChunkCoordinates[] cells;
     private byte[] occupancy;
     private int scanX, scanY, scanZ, scanTicks;
-    private boolean blocked, mirror, locked;
+    private boolean blocked, mirror, inverted, locked;
     private int focus, reach, airDistance;
     private ChunkCoordinates anchor;
     private ProjectionSupport support;
@@ -73,11 +72,17 @@ public final class WorldProjection {
     private volatile int receipt;
     private String feedback;
     private int startX, startY, startZ, startFocus, startRotation;
-    private boolean startMirror;
+    private boolean startMirror, startInverted;
     private boolean floating, startFloating;
     private AirPlacement airCheck;
     private int horizontal, startHorizontal;
     private ProjectionScreen resumePanel;
+    boolean handles = true;
+    HeightPanel heightEditor;
+    ItemStack terminal() { return held; }
+    int clamp(int axis,int value) {
+        return axis==1 ? Math.max(0,Math.min(maxY(),value)) : Math.max(-30000000,Math.min(29999999,value));
+    }
 
     static void register() {
         ClientRegistry.registerKeyBinding(INSTANCE.previousLayer);
@@ -113,7 +118,7 @@ public final class WorldProjection {
         Settings settings = new Settings(terminal);
         buildAllowed = !settings.replaceBlocks && !settings.dismantle;
         focus = 0;
-        mirror = false;
+        mirror = inverted = false;
         shape = next;
         layers = new ProjectionLayers();
         alignment = new AlignmentSession(this);
@@ -129,14 +134,14 @@ public final class WorldProjection {
         int[] deviation = locked ? alignment.deviation() : null;
         rotation = index;
         if (index < 4) horizontal = index;
-        ChunkCoordinates next = shape.anchor(FACES[rotation], mirror, focus);
+        ChunkCoordinates next = shape.anchor(FACES[rotation], mirror, inverted, focus);
         if (locked) {
             x += anchor.posX - next.posX;
             y += anchor.posY - next.posY;
             z += anchor.posZ - next.posZ;
         }
         anchor = next;
-        layers.orient(shape.bounds(FACES[rotation],mirror));
+        layers.orient(shape.bounds(FACES[rotation],mirror,inverted));
         refreshLayers();
         if (deviation != null) alignment.rotated(deviation);
         else changed();
@@ -144,7 +149,7 @@ public final class WorldProjection {
 
     final class Pose {
         final int a = x, b = y, c = z, turn = rotation, pivot = focus, lastHorizontal = horizontal;
-        final boolean flipped = mirror, pinned = locked, air = floating;
+        final boolean flipped = mirror, upsideDown = inverted, pinned = locked, air = floating;
         final ProjectionLayers slice = new ProjectionLayers(layers);
     }
 
@@ -157,6 +162,7 @@ public final class WorldProjection {
         horizontal = pose.lastHorizontal;
         floating = pose.air;
         mirror = pose.flipped;
+        inverted = pose.upsideDown;
         x = pose.a; y = pose.b; z = pose.c;
         rotate(pose.turn);
         locked = pose.pinned;
@@ -181,7 +187,7 @@ public final class WorldProjection {
     ProjectionLayers layers() { return layers; }
 
     void refreshLayers() {
-        ProjectionShape.Preview preview = shape.preview(FACES[rotation], mirror, layers.axis(), layers.first(), layers.last());
+        ProjectionShape.Preview preview = shape.preview(FACES[rotation], mirror, inverted, layers.axis(), layers.first(), layers.last());
         cells = preview.offsets;
         sampled = preview.sampled();
         occupancy = new byte[cells.length];
@@ -207,6 +213,7 @@ public final class WorldProjection {
         occupancy = null;
         world = null;
         resumePanel = null;
+        heightEditor = null;
         floating = false;
         airCheck = null;
         held = null;
@@ -294,7 +301,7 @@ public final class WorldProjection {
         int index = 0;
         while (PIVOTS[index] != focus) index++;
         focus = PIVOTS[Math.floorMod(index + step, PIVOTS.length)];
-        anchor = shape.anchor(FACES[rotation], mirror, focus);
+        anchor = shape.anchor(FACES[rotation], mirror, inverted, focus);
         changed();
     }
 
@@ -309,7 +316,7 @@ public final class WorldProjection {
     private void lock() {
         locked = true;
         startX = x; startY = y; startZ = z;
-        startRotation = rotation; startMirror = mirror; startFocus = focus;
+        startRotation = rotation; startMirror = mirror; startInverted = inverted; startFocus = focus;
         startHorizontal = horizontal; startFloating = floating;
         checkSupport();
     }
@@ -326,7 +333,7 @@ public final class WorldProjection {
         alignment = new AlignmentSession(this);
         locked = false;
         x = startX; y = startY; z = startZ;
-        focus = startFocus; mirror = startMirror;
+        focus = startFocus; mirror = startMirror; inverted = startInverted;
         horizontal = startHorizontal; floating = startFloating;
         rotate(startRotation);
         locked = true;
@@ -342,9 +349,9 @@ public final class WorldProjection {
         changed();
     }
 
-    void turn(int step) { rotate((horizontal + step) & 3); }
+    void turn(int step) { selectFace((horizontal + step) & 3); }
     int facingIndex() { return rotation; }
-    boolean canFace(int index) { return shape.permits(FACES[index],mirror); }
+    boolean canFace(int index) { return shape.permits(FACES[index],mirror,inverted); }
     void selectFace(int index) {
         if (!canFace(index)) { notice("faceDenied"); return; }
         rotate(index);
@@ -359,8 +366,15 @@ public final class WorldProjection {
         position(axis == 0 ? value : x,axis == 1 ? value : y,axis == 2 ? value : z);
     }
     boolean canMirror() { return !local.gtnh.terminal.Cleanroom.matches(ControllerProfile.selected(held)); }
+    void middleClick(boolean shift) {
+        if (!shift) { flip(); return; }
+        if (!shape.permits(face(),mirror,!inverted)) { notice("invertDenied"); return; }
+        inverted = !inverted;
+        rotate(rotation);
+    }
+
     void flip() {
-        if (!canMirror()) { notice("mirrorDenied"); return; }
+        if (!canMirror() || !shape.permits(face(),!mirror,inverted)) { notice("mirrorDenied"); return; }
         mirror = !mirror;
         rotate(rotation);
     }
@@ -381,12 +395,12 @@ public final class WorldProjection {
             return;
         }
         support = ProjectionSupport.find(world, mc.thePlayer.getPosition(1), reach, shape,
-            FACES[rotation], mirror, focus, x,y,z, support);
+            FACES[rotation], mirror, inverted, focus, x,y,z, support);
     }
 
     private void aim() {
         if (!locked) {
-            MovingObjectPosition hit = mc.thePlayer.rayTrace(reach, 1.0f);
+            MovingObjectPosition hit = GuiScreen.isShiftKeyDown() ? null : mc.thePlayer.rayTrace(reach, 1.0f);
             floating = hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK;
             if (floating) {
                 support = null;
@@ -425,7 +439,7 @@ public final class WorldProjection {
     boolean canBuild() { return buildAllowed; }
     String title() { return name; }
     String facingLabel() { return tr("projectFace" + rotation); }
-    String pivotLabel() { return tr("focus" + focus); }
+    String pivotLabel() { return tr("focus" + focus) + (inverted ? " §6" + tr("inverted") : ""); }
     boolean mirrored() { return mirror; }
     int coordinate(int axis) { return axis == 0 ? x : axis == 1 ? y : z; }
 
@@ -441,7 +455,7 @@ public final class WorldProjection {
         waiting = nextId();
         waitTicks = 200;
         ProjectionPlacement.send(held, mc.thePlayer.dimension, floating ? null : support.hit, FACES[rotation], build,
-            floating ? 0 : support.focus, mirror, waiting,x,y,z);
+            floating ? 0 : support.focus, mirror, inverted, waiting,x,y,z);
     }
 
     private boolean pickController() {
@@ -455,8 +469,7 @@ public final class WorldProjection {
         if (!(tile instanceof IGregTechTileEntity) || tile.isInvalid()) return false;
         int id = ((IGregTechTileEntity)tile).getMetaTileID();
         ItemStack model = new ItemStack(GregTechAPI.sBlockMachines,1,id);
-        if (!ControllerProfile.select(terminal,model)) return false;
-        StructureLib.instance().proxy().uploadChannels(terminal);
+        if (!MachinePresets.choose(terminal,model)) return false;
         mc.thePlayer.addChatMessage(new ChatComponentTranslation("terminal.controllerPicked",model.getDisplayName()));
         return true;
     }
@@ -489,7 +502,7 @@ public final class WorldProjection {
             event.setCanceled(true);
             if (pending()) return;
             if (event.button == 0) clear();
-            else if (event.button == 2) flip();
+            else if (event.button == 2) middleClick(GuiScreen.isShiftKeyDown());
             else if (GuiScreen.isShiftKeyDown()) confirm(buildAllowed);
             else openPanel();
         }
@@ -575,6 +588,7 @@ public final class WorldProjection {
         scan();
         beginWorld(event,x,y,z);
         try {
+            if (mc.currentScreen instanceof ProjectionScreen) ((ProjectionScreen)mc.currentScreen).projectHandles();
             Tessellator mesh = Tessellator.instance;
             mesh.startDrawingQuads();
             int count = 0;

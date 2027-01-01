@@ -8,6 +8,7 @@ import java.util.Set;
 
 import com.gtnewhorizon.structurelib.alignment.enumerable.ExtendedFacing;
 import com.gtnewhorizon.structurelib.alignment.enumerable.Flip;
+import com.gtnewhorizon.structurelib.alignment.enumerable.Rotation;
 import com.gtnewhorizon.structurelib.structure.IStructureElement;
 import com.gtnewhorizon.structurelib.structure.StructureUtility;
 import gregtech.api.metatileentity.implementations.MTEEnhancedMultiBlockBase;
@@ -112,14 +113,20 @@ public final class ProjectionShape {
     }
 
     static ExtendedFacing facing(ForgeDirection direction, boolean mirror) {
-        ExtendedFacing base = ExtendedFacing.of(direction);
-        return mirror ? base.with(Flip.HORIZONTAL) : base;
+        return facing(direction,mirror,false);
     }
 
-    public boolean permits(ForgeDirection face, boolean mirror) {
+    static ExtendedFacing facing(ForgeDirection direction, boolean mirror, boolean inverted) {
+        // GT normally disallows Flip.VERTICAL. Cancel the horizontal reversal of a half turn.
+        return ExtendedFacing.of(direction, inverted ? Rotation.UPSIDE_DOWN : Rotation.NORMAL,
+            mirror ^ inverted ? Flip.HORIZONTAL : Flip.NONE);
+    }
+
+    public boolean permits(ForgeDirection face, boolean mirror, boolean inverted) {
+        if (inverted && (probe == null || face.offsetY != 0)) return false;
         if (probe == null) return face.offsetY == 0 && !mirror;
         try {
-            return probe.isNewExtendedFacingValid(facing(face,mirror));
+            return probe.isNewExtendedFacingValid(facing(face,mirror,inverted));
         } catch (RuntimeException | LinkageError needsTile) {
             // The server checks the installed controller's actual alignment before charging.
             return true;
@@ -127,14 +134,18 @@ public final class ProjectionShape {
     }
 
     public ChunkCoordinates anchor(ForgeDirection direction, boolean mirror, int index) {
+        return anchor(direction,mirror,false,index);
+    }
+
+    public ChunkCoordinates anchor(ForgeDirection direction, boolean mirror, boolean inverted, int index) {
         if (index == 0) return new ChunkCoordinates(0,0,0);
-        if (index == BELOW_CONTROLLER) return new ChunkCoordinates(0,bounds(direction,mirror).min(1),0);
-        int corner = index - 1;
+        if (index == BELOW_CONTROLLER) return new ChunkCoordinates(0,bounds(direction,mirror,inverted).min(1),0);
+        int corner = (index - 1) ^ (inverted ? 4 : 0); // Keep bottom and top pivots on their named levels.
         boolean far = (corner & 2) != 0;
         int[] abc = { ((corner & 1) != 0) ^ far ? right : left,
             corner < 4 ? bottom : top, far ? back : front };
         int[] xyz = new int[3];
-        facing(direction, mirror).getWorldOffset(abc, xyz);
+        facing(direction, mirror, inverted).getWorldOffset(abc, xyz);
         return new ChunkCoordinates(xyz[0],xyz[1],xyz[2]);
     }
 
@@ -144,7 +155,11 @@ public final class ProjectionShape {
 
     // ExtendedFacing is an axis permutation with signs. Opposite corners remain opposite in XYZ.
     public ProjectionBounds bounds(ForgeDirection direction, boolean mirror) {
-        ChunkCoordinates a = anchor(direction,mirror,1), b = anchor(direction,mirror,7);
+        return bounds(direction,mirror,false);
+    }
+
+    public ProjectionBounds bounds(ForgeDirection direction, boolean mirror, boolean inverted) {
+        ChunkCoordinates a = anchor(direction,mirror,inverted,1), b = anchor(direction,mirror,inverted,7);
         return new ProjectionBounds(a.posX,a.posY,a.posZ,b.posX,b.posY,b.posZ);
     }
 
@@ -174,12 +189,16 @@ public final class ProjectionShape {
 
     /** Cut in world axes, relative to the controller, before applying the rendering budget. */
     public Preview preview(ForgeDirection direction, boolean mirror, int axis, int first, int last) {
-        ExtendedFacing transform = facing(direction,mirror);
+        return preview(direction,mirror,false,axis,first,last);
+    }
+
+    public Preview preview(ForgeDirection direction, boolean mirror, boolean inverted, int axis, int first, int last) {
+        ExtendedFacing transform = facing(direction,mirror,inverted);
         if (all == null) all = cells.toArray(new ChunkCoordinates[0]);
         ChunkCoordinates[] source = all;
         int from = 0, to = all.length;
         int[] abc = new int[3], xyz = new int[3];
-        ProjectionBounds bounds = bounds(direction,mirror);
+        ProjectionBounds bounds = bounds(direction,mirror,inverted);
         if (first > bounds.min(axis) || last < bounds.max(axis)) {
             for (int i = 0; i < 3; i++) {
                 abc[i] = 1;

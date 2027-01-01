@@ -45,6 +45,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private static final int RESULT_ROWS = 9;
     private static final int OP_Y = 42, MATERIAL_Y = 68, REPEAT_Y = 94;
     private static final int MODE_Y = 120, SHELL_Y = 146, AE_Y = 172, PROJECT_Y = 246;
+    private static final int PRESETS=28, BILL=29, SCOPE=30;
+    private PresetPanel presets;
     private static final int BAG = 27, HOTBAR_Y = 200, SLOT_SIZE = 22;
     private boolean backpack;
     private static final int TOGGLE_HEIGHT = 22;
@@ -59,7 +61,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     private int profileRepeat;
     private int numberPage, glassPage;
 
-    private enum Menu { MAIN, OTHER, MACHINE, DIMENSIONS, ROOM, TIERS, GLASS_TIER, VALUES, NUMBER }
+    private enum Menu { MAIN, PRESETS, OTHER, MACHINE, DIMENSIONS, ROOM, TIERS, GLASS_TIER, VALUES, NUMBER }
     private static final int ROOM_FIRST = 60, ROOM_RESET = 69;
     private Cleanroom room;
     private Axis editingAxis;
@@ -93,7 +95,9 @@ public final class TerminalScreen extends TerminalPanelScreen {
         return mc.thePlayer == null ? null : mc.thePlayer.getHeldItem();
     }
 
-    private void rebuild() {
+    void home() { open(Menu.MAIN); }
+
+    void rebuild() {
         if (number != null) {
             number.setFocused(false);
             number = null;
@@ -121,10 +125,13 @@ public final class TerminalScreen extends TerminalPanelScreen {
                 button(8, PRIMARY_X, AE_Y, right - PRIMARY_X, TOGGLE_HEIGHT, "");
             }
             button(BAG,PADDING,HOTBAR_Y,68,TOGGLE_HEIGHT,tr(backpack ? "bagClose" : "bagOpen"));
-            button(PROJECT, PADDING, PROJECT_Y, contentWidth, 25, tr("project"));
+            button(PRESETS,PADDING,PROJECT_Y,74,25,tr("presets"));
+            button(BILL,86,PROJECT_Y,78,25,tr("billTitle"));
+            button(PROJECT,168,PROJECT_Y,124,25,tr("project"));
             return;
         }
         button(BACK, PADDING, 5, 23, 18, "<");
+        if (menu==Menu.PRESETS) { presets.build(); return; }
         if (menu == Menu.ROOM) {
             for (Axis axis : Axis.values()) {
                 int y = 48 + axis.ordinal()*32, id = ROOM_FIRST + 3*axis.ordinal();
@@ -168,7 +175,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     @SuppressWarnings("unchecked")
-    private TerminalButton button(int id, int x, int y, int width, int height, String text) {
+    TerminalButton button(int id, int x, int y, int width, int height, String text) {
         TerminalButton button = new TerminalButton(id, guiLeft + Math.round(x * panelScale),
             guiTop + Math.round(y * panelScale), width, height, text, id == DIMENSIONS || id == OTHER || id == TIER, panelScale);
         buttonList.add(button);
@@ -235,6 +242,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void open(Menu view) {
+        if (menu==Menu.PRESETS) presets.stop();
+        if (view==Menu.PRESETS) presets=new PresetPanel(this);
         backpack = false;
         if (view != Menu.NUMBER) editingAxis = null;
         if (view == Menu.ROOM) {
@@ -325,6 +334,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void back() {
+        if (menu==Menu.PRESETS && presets.back()) return;
         switch (menu) {
             case TIERS: open(Menu.MAIN); break;
             case NUMBER:
@@ -371,8 +381,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     boolean chooseController(ItemStack item) {
         ItemStack terminal = held();
-        if (menu != Menu.MAIN || !ControllerProfile.select(terminal,item)) return false;
-        StructureLib.instance().proxy().uploadChannels(terminal);
+        if (menu != Menu.MAIN || !MachinePresets.choose(terminal,item)) return false;
         open(Menu.MAIN);
         return true;
     }
@@ -420,6 +429,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     }
 
     private void activate(GuiButton button) {
+        if (menu==Menu.PRESETS && button.id!=BACK) { presets.press(button.id); return; }
         if (menu == Menu.ROOM && button.id >= ROOM_FIRST) {
             if (button.id == ROOM_RESET) saveRoom(null,0);
             else if (button.id == ROOM_RESET+1) open(Menu.MAIN);
@@ -433,6 +443,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
             return;
         }
         switch (button.id) {
+            case PRESETS: open(Menu.PRESETS); break;
+            case BILL: openBill(); break;
             case BAG: toggleBackpack(); break;
             case OTHER: openMaterials(); break;
             case MACHINE: if (menu != Menu.MACHINE) open(Menu.MACHINE); break;
@@ -458,6 +470,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     mc.playerController.sendEnchantPacket(inventorySlots.windowId, action);
                 }
         }
+    }
+
+    private void openBill() { /* BILL_HOME */ }
+
+    @Override public void onGuiClosed() {
+        if (presets!=null) presets.stop();
+        if (mc.thePlayer!=null) MachinePresets.remember(held());
+        super.onGuiClosed();
     }
 
     private void applyNumber() {
@@ -495,6 +515,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
     @Override
     public void handleMouseInput() {
         int wheel = Mouse.getEventDWheel();
+        if (wheel!=0 && menu==Menu.PRESETS) presets.scroll(wheel>0?-1:1);
         if (wheel != 0 && !rows.isEmpty()) {
             int x = Mouse.getEventX() * width / mc.displayWidth;
             int y = height - Mouse.getEventY() * height / mc.displayHeight - 1;
@@ -522,12 +543,14 @@ public final class TerminalScreen extends TerminalPanelScreen {
         if (menu == Menu.MAIN && button == 1 && overController(x, y)) {
             ItemStack terminal = held();
             if (ControllerProfile.selected(terminal) != null) {
+                MachinePresets.remember(terminal);
                 ControllerProfile.clear(terminal);
                 StructureLib.instance().proxy().uploadChannels(terminal);
                 open(Menu.MAIN);
             }
             return;
         }
+        if (menu==Menu.PRESETS) presets.click(panelCoordinate(x,guiLeft),panelCoordinate(y,guiTop),button);
         if (menu == Menu.NUMBER) number.mouseClicked(panelCoordinate(x, guiLeft), panelCoordinate(y, guiTop), button);
         clicked = null;
         super.mouseClicked(x, y, button);
@@ -542,6 +565,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
 
     @Override
     protected void keyTyped(char character, int key) {
+        if (menu==Menu.PRESETS && presets.key(character,key)) return;
         if (backpack && key == Keyboard.KEY_ESCAPE) { toggleBackpack(); return; }
         if (menu != Menu.MAIN && key == Keyboard.KEY_ESCAPE) {
             back();
@@ -616,6 +640,10 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     hint(mx, my, tr("materialHelp"));
                 } else if (y >= OP_Y && y < OP_Y + TOGGLE_HEIGHT && x >= PRIMARY_X + 142) {
                     hint(mx, my, tr("dismantleHelp"));
+                } else if (y >= PROJECT_Y && y < PROJECT_Y + 25 && x<83) {
+                    hint(mx,my,tr("presetTip"));
+                } else if (y >= PROJECT_Y && y < PROJECT_Y + 25 && x<166) {
+                    hint(mx,my,tr("billHomeTip"));
                 } else if (y >= PROJECT_Y && y < PROJECT_Y + 25 && !projectable) {
                     String reason = ControllerProfile.selected(held()) == null ? "controllerDrop" : "nativeOnly";
                     hint(mx, my, tr(reason));
@@ -694,6 +722,7 @@ public final class TerminalScreen extends TerminalPanelScreen {
         TerminalTheme theme = TerminalTheme.current();
         theme.panel.draw(mc, 0, 0, WIDTH, HEIGHT);
         if (held() == null) return;
+        if (menu==Menu.PRESETS) { presets.draw(theme); return; }
         if (menu == Menu.MAIN) {
             drawHome(theme,hovered);
         } else {
@@ -814,6 +843,8 @@ public final class TerminalScreen extends TerminalPanelScreen {
                     button.displayString = tr(!state.useAE ? "inventoryOnly" : !state.hasMELink ? "aeNoLink"
                         : state.dismantle ? "meReturn" : "meFirst");
                     break;
+                case PRESETS: button.enabled=!sync; break;
+                case BILL: button.enabled=projectable && !sync && build; break;
                 case PROJECT:
                     button.enabled = projectable && !sync;
                     button.displayString = tr(build ? "project" : "projectOnly");
@@ -863,11 +894,11 @@ public final class TerminalScreen extends TerminalPanelScreen {
         return fontRendererObj.trimStringToWidth(label, maxWidth - fontRendererObj.getStringWidth("…")) + "…";
     }
 
-    private void centered(String label, int x, int y) {
+    void centered(String label, int x, int y) {
         line(label, x - fontRendererObj.getStringWidth(label) / 2, y);
     }
 
-    private void line(String label, int x, int y) {
+    void line(String label, int x, int y) {
         fontRendererObj.drawString(label, x, y, TerminalTheme.current().panel.text);
     }
 
